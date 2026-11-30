@@ -3,6 +3,11 @@
 Each section is the release notes of one version. The release workflow publishes
 the section that matches the version in `src-tauri/Cargo.toml`.
 
+## 1.0.23
+
+### Fixed
+- Lyrics set to "Bottom" on landscape screens were hidden behind the Windows taskbar. They now sit higher, just above a standard taskbar. Thanks to @bntienhuy96-png (#5).
+
 ## 1.0.22
 
 ### New
