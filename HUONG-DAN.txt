@@ -105,7 +105,7 @@ cũng được), nội dung bên phải. Esc hoặc bấm ra ngoài để đóng
   Nhiều màn hình (khay hệ thống → "Fill other displays"): các màn còn lại hiện cùng giao diện theo cài đặt
   của màn chính, không có thanh phát và không phát tiếng. Playlist và cover flow ở màn phụ bấm được: bài bạn
   chọn sẽ phát ở màn chính.
-  Video quality (YouTube): Auto, 360p … 4K (YouTube chọn mức gần nhất mà video thật sự có).
+  Video quality (YouTube): Auto, 360p … 2K (1440p), 4K (YouTube chọn mức gần nhất mà video thật sự có).
 - Đồng hồ: bật/tắt; 7 kiểu Tall, Outline, Thin, Rounded, Serif, Bold, Mono;
   vị trí Top / Top left / Top right / Bottom left / Bottom right.
 - Lời bài hát: Style Player (karaoke) hoặc YouTube captions (phụ đề nền đen);
@@ -125,7 +125,8 @@ cũng được), nội dung bên phải. Esc hoặc bấm ra ngoài để đóng
 NHẸ MÁY (Cài đặt → Hiệu năng)
 - Dừng nhạc: viền sáng và nền chậm dần rồi đứng yên, app thôi vẽ hẳn. Phát lại là chạy tiếp ngay.
 - Power: Auto (mặc định) = tự nhẹ đi khi laptop chạy pin hoặc bật Energy Saver; Full = luôn đẹp nhất;
-  Saver = luôn nhẹ. Khi nhẹ: 30 khung hình/giây, video nền tối đa 720p.
+  Saver = luôn nhẹ. Khi nhẹ: 30 khung hình/giây, video nền tối đa 720p. Full: phần chuyển động
+  (viền sáng, sao chổi, chữ lyrics) tối đa khoảng 60 khung hình/giây, kể cả trên màn 120–240 Hz.
 - "Rest behind full-screen and maximised windows" (mặc định bật): khi game, phim toàn màn hình hoặc một
   cửa sổ phóng to che kín màn hình, Wallplayer ngừng vẽ và tạm dừng video nền ở màn hình đó (nhạc vẫn phát).
   Thu nhỏ cửa sổ là chạy lại. Tắt mục này nếu bạn dùng cửa sổ trong suốt và muốn thấy nền chạy phía sau.

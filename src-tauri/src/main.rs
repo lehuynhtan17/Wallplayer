@@ -917,6 +917,10 @@ fn capture_mouse_bind(on: bool) {
 
 // ───────────────────────── main ─────────────────────────
 
+/// Runs in every frame before its scripts: on YouTube's own pages it removes YouTube's saved performance cap.
+const YT_CAP_RESET: &str = "if (/(^|\\.)youtube(-nocookie)?\\.com$/.test(location.hostname)) { try { \
+    localStorage.removeItem('yt-player-performance-cap'); localStorage.removeItem('yt-player-performance-cap-active-set') } catch (e) {} }";
+
 fn main() {
     guard::panic_hook();
     update::wait_for_previous();   // started by "Restart to update": let the old one exit first
@@ -931,6 +935,14 @@ fn main() {
                     settings::default_search_key(),
                     settings::default_icons_key()
                 ))
+                .build(),
+        )
+        // YouTube notes dropped frames and then keeps every video at 360p for 30 days, whatever quality is chosen
+        // here (a stutter in 1.0.23 and before left that note behind). Forget it each time a YouTube player starts,
+        // so Settings → Video quality decides; YouTube still adapts within a session if frames really drop.
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("wp-yt")
+                .js_init_script_on_all_frames(YT_CAP_RESET)
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())

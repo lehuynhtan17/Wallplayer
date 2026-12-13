@@ -133,7 +133,7 @@ Esc or a click outside closes it.
   Display: which screen Wallplayer uses (or tray menu → "Move to next display"). Portrait screens get a
   vertical layout. Tray menu → "Fill other displays" shows the same skin on the other screens, without
   the player bar or sound; they follow the main screen's settings. Their playlist and cover flow can be
-  clicked: the song you pick plays on the main screen. Video quality (YouTube): Auto, 360p … 4K.
+  clicked: the song you pick plays on the main screen. Video quality (YouTube): Auto, 360p … 2K (1440p), 4K.
 - Clock: on / off; 7 styles; position Top / Top left / Top right / Bottom left / Bottom right.
 - Lyrics: Player style (karaoke) or YouTube captions; 14 effects (Stack, Apple Music, Line, Bounce,
   Typewriter, Glow, Pop, Karaoke fill, Shake, Jiggle, Glitch, Wave, Zoom, Slide); position Center / Left /
@@ -144,8 +144,8 @@ Esc or a click outside closes it.
   preview it; Where: whole frame, bottom, top or corners; Light on each display; Intensity and Blend.
 - Layout: Player bar, Search field, Cover flow, Playlist, and "Album cover as the tray icon" (the tray icon
   shows the song's cover with a ring that beats).
-- Performance: Power Auto (lighter on battery or with Energy Saver), Full or Saver (30 fps, video up to
-  720p). "Rest behind full-screen and maximised windows": Wallplayer stops drawing and pauses the
+- Performance: Power Auto (lighter on battery or with Energy Saver), Full (the moving parts at up to about
+  60 fps, also on 120–240 Hz screens) or Saver (30 fps, video up to 720p). "Rest behind full-screen and maximised windows": Wallplayer stops drawing and pauses the
   background video while a game, a film or a maximised window covers the screen; the music keeps
   playing. When the music stops, the light slows down and stops drawing. "Now: …" shows the mode.
   "High priority" (Startup): opens Wallplayer as soon as you sign in, before the other apps, and loads

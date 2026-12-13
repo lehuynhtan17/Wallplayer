@@ -1463,7 +1463,7 @@ function setLyrOff(kind, v){
   S.lyrIdx = -2; const a = $('#tmS'), b = $('#tmA'); if (a) a.textContent = offTxt(S.lyrOff || 0); if (b) b.textContent = offTxt(S.lyrOffAll || 0);
 }
 const LY_FX = [['stack', 'Stack'], ['apple', 'Apple Music'], ['line', 'Line'], ['bounce', 'Bounce'], ['type', 'Typewriter'], ['glow', 'Glow'], ['pop', 'Pop'], ['karaoke', 'Karaoke fill'], ['shake', 'Shake'], ['jiggle', 'Jiggle'], ['glitch', 'Glitch'], ['wave', 'Wave'], ['zoom', 'Zoom'], ['slide', 'Slide']];
-const VQ = [['auto', 'Auto'], ['medium', '360p'], ['large', '480p'], ['hd720', '720p'], ['hd1080', '1080p'], ['hd1440', '1440p'], ['hd2160', '4K']];
+const VQ = [['auto', 'Auto'], ['medium', '360p'], ['large', '480p'], ['hd720', '720p'], ['hd1080', '1080p'], ['hd1440', '2K'], ['hd2160', '4K']];
 const VQ_ORDER = ['tiny', 'small', 'medium', 'large', 'hd720', 'hd1080', 'hd1440', 'hd2160', 'highres'];
 // YouTube treats this as a request, not an order: it picks the closest quality the video really has
 function applyQuality(p){
@@ -4071,11 +4071,12 @@ function runKey(k){
 /* ════════════════════ main loop ════════════════════ */
 // Runs every display frame while something moves. At rest (no music, no sound) it eases the
 // motion to a stop and then only looks around 4× a second; asleep (covered) once a second.
-let lastT = performance.now(); var loopRaf = 0, loopTimer = 0, lastAmb = '';   // var: PW.kick() may run before this line
+let lastT = performance.now(); var loopRaf = 0, loopTimer = 0, lastAmb = '', lastBeat = '';   // var: PW.kick() may run before this line
 function wakeLoop(){ if (loopTimer){ clearTimeout(loopTimer); loopTimer = 0; lastT = performance.now(); loopRaf = requestAnimationFrame(frame) } }
 function frame(now){
   loopRaf = 0;
-  if (PW.low() && now - lastT < 30 && !PW.asleep()){ loopRaf = requestAnimationFrame(frame); return }   // ~30 fps when lighter
+  // at most ~60 frames a second (~30 when lighter): a 120–240 Hz screen would otherwise redraw the wallpaper up to 4× as often
+  if (now - lastT < (PW.low() ? 30 : 12.5) && !PW.asleep()){ loopRaf = requestAnimationFrame(frame); return }
   const dt = Math.min(.1, (now - lastT) / 1000); lastT = now;
   if (S.src === 'demo' && S.demo.playing){ S.demo.pos += dt; if (S.demo.pos >= getDur()) onEnded() }
   const pos = getPos(), dur = getDur(), pl = isPlaying();
@@ -4086,7 +4087,9 @@ function frame(now){
   else AU.feed(pl ? synthSpectrum(pos, (S.track && S.track.bpm) || 96) : ZERO33, now);
   AU.decay(dt);
   S.amb = clamp(.2 + AU.energy * .7 + AU.beat * .4, 0, 1.3);
-  const ambS = S.amb.toFixed(3); if (ambS !== lastAmb){ lastAmb = ambS; document.documentElement.style.setProperty('--amb', ambS) }
+  // --amb only feeds the plain glow used when WebGL is missing, which lives inside #ambient. Set on the page root it made the
+  // browser restyle every element (3000+) each frame: ~11 ms a frame, the main cause of the stutter
+  if (!AMB){ const ambS = S.amb.toFixed(2); if (ambS !== lastAmb){ lastAmb = ambS; $('#ambient').style.setProperty('--amb', ambS) } }
   // rest: nothing plays and the room is quiet for 1.5 s
   const loud = AU.energy > .03 || AU.beat > .05;
   PW.quiet = pl || loud ? 0 : PW.quiet + dt;
@@ -4098,7 +4101,7 @@ function frame(now){
     if (AMB && ambHere()) AMB.render(dt, S.vidA || S.tgtA, S.vidB || S.tgtB, PW.motion);
     FX.draw(now, PW.motion);
   }
-  if (S.look.lfx === 'glow') $('#lyrics2').style.setProperty('--beat', AU.beat.toFixed(3));
+  if (S.look.lfx === 'glow'){ const bt = AU.beat.toFixed(2); if (bt !== lastBeat){ lastBeat = bt; $('#lyrics2').style.setProperty('--beat', bt) } }
   if (asleep) loopTimer = setTimeout(() => { loopTimer = 0; loopRaf = requestAnimationFrame(frame) }, 1000);
   else if (rest && !kicked) loopTimer = setTimeout(() => { loopTimer = 0; loopRaf = requestAnimationFrame(frame) }, 250);
   else loopRaf = requestAnimationFrame(frame);

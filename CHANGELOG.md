@@ -3,6 +3,15 @@
 Each section is the release notes of one version. The release workflow publishes
 the section that matches the version in `src-tauri/Cargo.toml`.
 
+## 1.0.24
+
+### Fixed
+- Stutter, worst on high-refresh screens: every frame, the edge light made the page restyle all of its 3,000+ elements (about 11 ms a frame, more than a 200 Hz screen gives). The light now changes only itself, and the moving parts (edge light, comets, lyric fill) are drawn at most about 60 times a second. Music videos keep their own frame rate and the music is not touched. On a 200 Hz screen Wallplayer now uses about half the processor time it did.
+- Music videos stuck at 360p: when YouTube sees dropped frames it remembers it and keeps every video at 360p for 30 days, whatever "Video quality" says, and the stutter above left that note behind. Wallplayer now clears it each time a YouTube player starts, so the quality you chose is used again (YouTube still steps down during a song if frames really drop).
+
+### Changed
+- Video quality: 1440p is now called 2K.
+
 ## 1.0.23
 
 ### Fixed
