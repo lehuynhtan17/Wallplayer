@@ -3,6 +3,18 @@
 Each section is the release notes of one version. The release workflow publishes
 the section that matches the version in `src-tauri/Cargo.toml`.
 
+## 1.0.25
+
+### Changed
+- Wallplayer now asks YouTube, LRCLIB and the other lyric and translation services the way a normal browser does, so they are less likely to block it when many people use the app:
+  - The background requests (search, lyrics, captions, translation) no longer carry Wallplayer's name: they use the same browser identity as Wallplayer's YouTube players. LRCLIB, which asks apps to name themselves, still gets Wallplayer's name, version and link.
+  - YouTube requests use the web client version and region YouTube's own site uses today, read from YouTube once every 12 hours, instead of a version fixed in the app two years ago.
+  - Captions are read the way the YouTube website shows its transcript, no longer through the YouTube phone-app interface.
+- Lyrics, word timings, translations, captions and music-video lookups are kept on your PC for up to 30 days, and searches for 15 minutes: a song played again shows its lyrics at once and asks nothing online.
+- If a service answers that Wallplayer asks too often, Wallplayer leaves that service alone for a while (1, 2, 4… minutes, at most 30) and uses the other sources meanwhile, instead of asking again. At most 3 requests go to the same service at a time.
+
+Playback is not affected: music and videos still play in YouTube's own player, with or without ads exactly as before (none with YouTube Premium).
+
 ## 1.0.24
 
 ### Fixed

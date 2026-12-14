@@ -1,30 +1,293 @@
 //! Network lookups done natively (no CORS limits): song search (iTunes),
 //! YouTube video ids, synced lyrics (LRCLIB), image fetch for colour sampling.
 
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+/// Same user agent as Wallplayer's own web views (the YouTube players and sign-in windows),
+/// so YouTube sees one ordinary browser, not an app with a name of its own.
 pub fn client() -> &'static reqwest::Client {
     static C: OnceLock<reqwest::Client> = OnceLock::new();
     C.get_or_init(|| {
         reqwest::Client::builder()
-            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 Wallplayer/0.1")
+            .user_agent(crate::accounts::UA)
             .timeout(Duration::from_secs(12))
             .build()
             .expect("http client")
     })
 }
 
+/// LRCLIB asks apps to name themselves (name, version, home page).
+fn lrclib_agent() -> String {
+    format!("Wallplayer/{} (https://github.com/lehuynhtan17/Wallplayer)", env!("CARGO_PKG_VERSION"))
+}
+
+// ───────────────────────── polite requests ─────────────────────────
+//
+// Every request of this file goes through `guarded()`:
+// - at most 3 at a time per service;
+// - when a service answers "too many requests" (HTTP 429, or YouTube's "unusual traffic"
+//   page), Wallplayer leaves that service alone for a while (1, 2, 4… minutes, at most 30,
+//   longer if the service says so) instead of asking again, and the other sources are used;
+// - the first answer that works again clears the wait.
+
+static FAILURES: AtomicU64 = AtomicU64::new(0);
+
+/// Grows each time a request fails (no answer, refused, server error). The cache uses it to
+/// tell "nothing found" from "could not ask".
+pub fn failures() -> u64 {
+    FAILURES.load(Ordering::Relaxed)
+}
+
+struct Service {
+    paused_until: Option<Instant>,
+    strikes: u32,
+    slots: Arc<tokio::sync::Semaphore>,
+}
+
+static SERVICES: Mutex<Option<HashMap<&'static str, Service>>> = Mutex::new(None);
+
+/// The service a host belongs to (one wait and one queue per service).
+fn service(host: &str) -> &'static str {
+    let h = host.trim_end_matches('.');
+    let is = |d: &str| h == d || h.ends_with(&format!(".{d}"));
+    if is("youtube.com") || is("youtu.be") || is("google.com") {
+        "YouTube"
+    } else if is("ytimg.com") || is("ggpht.com") || is("googleusercontent.com") {
+        "YouTube images"
+    } else if is("lrclib.net") {
+        "LRCLIB"
+    } else if is("163.com") {
+        "NetEase Music"
+    } else if is("googleapis.com") {
+        "Google Translate"
+    } else if is("genius.com") {
+        "Genius"
+    } else if is("soundcloud.com") || is("sndcdn.com") {
+        "SoundCloud"
+    } else if is("apple.com") {
+        "Apple Music"
+    } else {
+        "other"
+    }
+}
+
+/// Seconds still to wait before asking `svc` again (None = go ahead).
+fn paused(svc: &'static str) -> Option<u64> {
+    let g = SERVICES.lock().unwrap_or_else(|e| e.into_inner());
+    let until = g.as_ref()?.get(svc)?.paused_until?;
+    let left = until.saturating_duration_since(Instant::now());
+    (left > Duration::ZERO).then(|| left.as_secs().max(1))
+}
+
+fn slots(svc: &'static str) -> Arc<tokio::sync::Semaphore> {
+    let mut g = SERVICES.lock().unwrap_or_else(|e| e.into_inner());
+    g.get_or_insert_with(HashMap::new)
+        .entry(svc)
+        .or_insert_with(|| Service { paused_until: None, strikes: 0, slots: Arc::new(tokio::sync::Semaphore::new(3)) })
+        .slots
+        .clone()
+}
+
+fn note(svc: &'static str, slow_down: Option<u64>) {
+    let mut g = SERVICES.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(s) = g.get_or_insert_with(HashMap::new).get_mut(svc) else { return };
+    match slow_down {
+        None => {
+            s.strikes = 0;
+            s.paused_until = None;
+        }
+        Some(asked) => {
+            s.strikes = (s.strikes + 1).min(6);
+            let wait = (60u64 << (s.strikes - 1)).min(1800).max(asked.min(3600));
+            s.paused_until = Some(Instant::now() + Duration::from_secs(wait));
+            eprintln!("[net] {svc} asked to slow down: waiting {wait}s before asking it again");
+        }
+    }
+}
+
+fn slow_down_msg(svc: &str) -> String {
+    format!("{svc} asked Wallplayer to slow down — try again a little later")
+}
+
+async fn send(req: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
+    let req = req.build().map_err(|e| e.to_string())?;
+    let svc = service(req.url().host_str().unwrap_or(""));
+    if paused(svc).is_some() {
+        FAILURES.fetch_add(1, Ordering::Relaxed);
+        return Err(slow_down_msg(svc));
+    }
+    let gate = slots(svc);
+    let _slot = gate.acquire().await.map_err(|e| e.to_string())?;
+    if paused(svc).is_some() {
+        FAILURES.fetch_add(1, Ordering::Relaxed);
+        return Err(slow_down_msg(svc));
+    }
+    let r = match client().execute(req).await {
+        Ok(r) => r,
+        Err(e) => {
+            FAILURES.fetch_add(1, Ordering::Relaxed);
+            return Err(e.to_string());
+        }
+    };
+    let code = r.status().as_u16();
+    // YouTube's "unusual traffic" check ends on google.com/sorry
+    let sorry = r.url().host_str().map(|h| h.ends_with("google.com")).unwrap_or(false) && r.url().path().starts_with("/sorry");
+    if code == 429 || sorry {
+        let asked = r
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        FAILURES.fetch_add(1, Ordering::Relaxed);
+        note(svc, Some(asked));
+        return Err(slow_down_msg(svc));
+    }
+    if code >= 400 && code != 404 {
+        FAILURES.fetch_add(1, Ordering::Relaxed);
+    } else {
+        note(svc, None);
+    }
+    Ok(r)
+}
+
+/// `.guarded()` in place of `.send()`: same answer, through the per-service wait and queue.
+pub trait Guarded {
+    fn guarded(self) -> Pin<Box<dyn Future<Output = Result<reqwest::Response, String>> + Send>>;
+}
+
+impl Guarded for reqwest::RequestBuilder {
+    fn guarded(self) -> Pin<Box<dyn Future<Output = Result<reqwest::Response, String>> + Send>> {
+        Box::pin(send(self))
+    }
+}
+
+// ───────────────────────── YouTube's current web client ─────────────────────────
+//
+// Instead of a version number written into the app (which gets old), read the one YouTube's
+// own web page uses today, with the region and visitor id YouTube gives this connection.
+// Read again every 12 hours, or when the user signs in or out; kept on failure.
+
+#[derive(Clone)]
+struct YtCfg {
+    version: String,
+    gl: String,
+    visitor: String,
+    signed_in: bool,
+    at: Instant,
+}
+
+struct CfgSlot {
+    cfg: Option<YtCfg>,
+    tried: Option<Instant>,
+}
+
+/// Used until YouTube's page has been read (or when it cannot be).
+const YT_WEB_FALLBACK: &str = "2.20261119.07.00";
+const YT_MUSIC_FALLBACK: &str = "1.20241111.01.00";
+
+fn cfg_slot(music: bool) -> &'static tokio::sync::Mutex<CfgSlot> {
+    static WEB: OnceLock<tokio::sync::Mutex<CfgSlot>> = OnceLock::new();
+    static MUSIC: OnceLock<tokio::sync::Mutex<CfgSlot>> = OnceLock::new();
+    let s = if music { &MUSIC } else { &WEB };
+    s.get_or_init(|| tokio::sync::Mutex::new(CfgSlot { cfg: None, tried: None }))
+}
+
+fn yt_cookie() -> Option<String> {
+    YT_AUTH.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(c, _)| c.clone())
+}
+
+/// (version, region, visitor id) from the `ytcfg` of a YouTube page.
+fn parse_cfg(html: &str) -> Option<(String, String, String)> {
+    let get = |re: &str| Regex::new(re).ok().and_then(|r| r.captures(html)).map(|c| c[1].to_string());
+    let version = get(r#""INNERTUBE_CLIENT_VERSION"\s*:\s*"([0-9]+\.[0-9.]+)""#)?;
+    let gl = get(r#""INNERTUBE_CONTEXT_GL"\s*:\s*"([A-Z]{2})""#).or_else(|| get(r#""gl"\s*:\s*"([A-Z]{2})""#)).unwrap_or_default();
+    let visitor = get(r#""VISITOR_DATA"\s*:\s*"([A-Za-z0-9_%=-]+)""#).unwrap_or_default();
+    Some((version, gl, visitor))
+}
+
+async fn read_cfg(music: bool) -> Option<YtCfg> {
+    let url = if music { "https://music.youtube.com/" } else { "https://www.youtube.com/" };
+    let signed_in = yt_signed_in();
+    let cookie = yt_cookie().unwrap_or_else(|| "CONSENT=YES+1; SOCS=CAI".into());
+    let html = client()
+        .get(url)
+        .header("Accept-Language", "en-US,en;q=0.9")
+        .header("Cookie", cookie)
+        .guarded()
+        .await
+        .ok()?
+        .text()
+        .await
+        .ok()?;
+    let (version, gl, visitor) = parse_cfg(&html)?;
+    eprintln!(
+        "[net] {} page config: version {version}, region {}",
+        if music { "YouTube Music" } else { "YouTube" },
+        if gl.is_empty() { "?" } else { &gl }
+    );
+    Some(YtCfg { version, gl, visitor, signed_in, at: Instant::now() })
+}
+
+/// (client version, region, visitor id) for www.youtube.com (`music` = false) or music.youtube.com.
+async fn yt_cfg(music: bool) -> (String, String, String) {
+    let mut slot = cfg_slot(music).lock().await;
+    // signed in or out since: the visitor id belonged to the other session
+    if slot.cfg.as_ref().map(|c| c.signed_in != yt_signed_in()).unwrap_or(false) {
+        slot.cfg = None;
+        slot.tried = None;
+    }
+    let fresh = slot.cfg.as_ref().map(|c| c.at.elapsed() < Duration::from_secs(12 * 3600)).unwrap_or(false);
+    let tried_lately = slot.tried.map(|t| t.elapsed() < Duration::from_secs(15 * 60)).unwrap_or(false);
+    if !fresh && !tried_lately {
+        slot.tried = Some(Instant::now());
+        if let Some(c) = read_cfg(music).await {
+            slot.cfg = Some(c);
+        }
+    }
+    match &slot.cfg {
+        Some(c) => (c.version.clone(), c.gl.clone(), c.visitor.clone()),
+        None => ((if music { YT_MUSIC_FALLBACK } else { YT_WEB_FALLBACK }).to_string(), String::new(), String::new()),
+    }
+}
+
+/// Puts the current version, region and visitor id into an InnerTube request body and its headers,
+/// the way YouTube's web page sends them.
+async fn yt_client(music: bool, mut req: reqwest::RequestBuilder, body: &mut Value) -> reqwest::RequestBuilder {
+    let (version, gl, visitor) = yt_cfg(music).await;
+    if let Some(c) = body.pointer_mut("/context/client").and_then(|c| c.as_object_mut()) {
+        c.insert("clientVersion".into(), json!(version));
+        if !gl.is_empty() {
+            c.insert("gl".into(), json!(gl));
+        }
+        if !visitor.is_empty() {
+            c.insert("visitorData".into(), json!(visitor));
+        }
+    }
+    req = req
+        .header("X-Youtube-Client-Name", if music { "67" } else { "1" })
+        .header("X-Youtube-Client-Version", version);
+    if !visitor.is_empty() {
+        req = req.header("X-Goog-Visitor-Id", visitor);
+    }
+    req
+}
+
 fn enc(s: &str) -> String {
     urlencoding::encode(s).into_owned()
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Track {
     pub id: String,
     pub title: String,
@@ -47,7 +310,7 @@ pub async fn search_music(query: &str) -> Result<Vec<Track>, String> {
     );
     let v: Value = client()
         .get(url)
-        .send()
+        .guarded()
         .await
         .map_err(|e| e.to_string())?
         .json()
@@ -86,7 +349,7 @@ pub async fn youtube_search(query: &str) -> Result<Vec<String>, String> {
         .get(url)
         .header("Accept-Language", "en-US,en;q=0.9")
         .header("Cookie", "CONSENT=YES+1; SOCS=CAI")
-        .send()
+        .guarded()
         .await
         .map_err(|e| e.to_string())?
         .text()
@@ -106,7 +369,7 @@ pub async fn youtube_search(query: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Lyrics {
     pub id: i64,
     pub track: String,
@@ -138,10 +401,12 @@ fn to_lyrics(x: &Value) -> Lyrics {
 }
 
 async fn lrclib(url: String) -> Result<Value, String> {
+    let agent = lrclib_agent();
     client()
         .get(url)
-        .header("Lrclib-Client", "Wallplayer v0.1")
-        .send()
+        .header("User-Agent", agent.as_str())
+        .header("Lrclib-Client", agent.as_str())
+        .guarded()
         .await
         .map_err(|e| e.to_string())?
         .json::<Value>()
@@ -223,7 +488,7 @@ async fn netease_candidates(t: &str, a: &str, out: &mut Vec<Lyrics>) {
         "https://music.163.com/api/search/get/web?csrf_token=&hlpretrans=NONE&hlposttrans=NONE&s={}&type=1&offset=0&total=true&limit=6",
         enc(&format!("{t} {a}"))
     );
-    let Ok(r) = client().get(url).header("Referer", "https://music.163.com/").send().await else { return };
+    let Ok(r) = client().get(url).header("Referer", "https://music.163.com/").guarded().await else { return };
     let Ok(v) = r.json::<Value>().await else { return };
     for x in v.pointer("/result/songs").and_then(|s| s.as_array()).cloned().unwrap_or_default().into_iter().take(6) {
         out.push(Lyrics {
@@ -244,7 +509,7 @@ async fn netease_lrc(id: i64) -> Option<String> {
     let v: Value = client()
         .get(format!("https://music.163.com/api/song/lyric?id={id}&lv=1&kv=1&tv=-1"))
         .header("Referer", "https://music.163.com/")
-        .send()
+        .guarded()
         .await
         .ok()?
         .json()
@@ -322,7 +587,7 @@ async fn netease_yrc(id: i64) -> Option<String> {
     let v: Value = client()
         .get(format!("https://music.163.com/api/song/lyric/v1?id={id}&cp=false&lv=0&kv=0&tv=0&rv=0&yv=0&ytv=0&yrv=0"))
         .header("Referer", "https://music.163.com/")
-        .send()
+        .guarded()
         .await
         .ok()?
         .json()
@@ -394,7 +659,7 @@ pub async fn lyrics_search(query: &str) -> Result<Vec<Lyrics>, String> {
 
 // ───────────────────────── Genius ─────────────────────────
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct GeniusHit {
     pub url: String,
     pub title: String,
@@ -404,7 +669,7 @@ pub struct GeniusHit {
 pub async fn genius_search(q: &str) -> Result<Vec<GeniusHit>, String> {
     let v: Value = client()
         .get(format!("https://genius.com/api/search/song?per_page=6&q={}", enc(q)))
-        .send()
+        .guarded()
         .await
         .map_err(|e| e.to_string())?
         .json()
@@ -500,7 +765,7 @@ pub async fn genius_page(url: &str) -> Result<String, String> {
     let html = client()
         .get(url)
         .header("Accept-Language", "en-US,en;q=0.9")
-        .send()
+        .guarded()
         .await
         .map_err(|e| e.to_string())?
         .text()
@@ -543,7 +808,7 @@ async fn genius_lyrics(artist: &str, title: &str) -> Result<Option<Lyrics>, Stri
 
 // ───────────────────────── translation ─────────────────────────
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Translated {
     pub lines: Vec<String>,
     pub detected: String,
@@ -575,7 +840,7 @@ pub async fn translate(lines: Vec<String>, target: &str) -> Result<Translated, S
                 enc(target)
             ))
             .form(&[("q", text.as_str())])
-            .send()
+            .guarded()
             .await
             .map_err(|e| e.to_string())?
             .json()
@@ -601,7 +866,7 @@ pub async fn translate(lines: Vec<String>, target: &str) -> Result<Translated, S
 }
 
 pub async fn fetch_image(url: &str) -> Result<String, String> {
-    let r = client().get(url).send().await.map_err(|e| e.to_string())?;
+    let r = client().get(url).guarded().await.map_err(|e| e.to_string())?;
     let mime = r
         .headers()
         .get("content-type")
@@ -688,22 +953,7 @@ fn big_thumb(u: &str) -> String {
 
 /// Songs search on music.youtube.com (InnerTube WEB_REMIX client).
 pub async fn ytm_search(q: &str) -> Result<Vec<Track>, String> {
-    let body = json!({
-        "context": {"client": {"clientName": "WEB_REMIX", "clientVersion": "1.20241111.01.00", "hl": "en", "gl": "US"}},
-        "query": q,
-        "params": "EgWKAQIIAWoMEA4QChADEAQQCRAF"
-    });
-    let v: Value = client()
-        .post("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
-        .header("Origin", "https://music.youtube.com")
-        .header("Referer", "https://music.youtube.com/")
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
+    let v = ytm_post("search", json!({"context": ytm_ctx(), "query": q, "params": "EgWKAQIIAWoMEA4QChADEAQQCRAF"})).await?;
     let mut items = Vec::new();
     walk(&v, "musicResponsiveListItemRenderer", &mut items);
     let mut out: Vec<Track> = Vec::new();
@@ -802,7 +1052,7 @@ fn ytm_track(it: &Value, hint_artist: &str, hint_art: &str) -> Option<Track> {
     })
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Entity {
     /// artist | album | playlist
     pub kind: String,
@@ -813,15 +1063,17 @@ pub struct Entity {
     pub art: String,
 }
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Rich {
     pub songs: Vec<Track>,
     pub artists: Vec<Entity>,
     pub suggestions: Vec<String>,
 }
 
+/// The version, region and visitor id are filled in by `ytm_post` (YouTube's current ones).
+/// Results stay in English ("hl": the parsing below reads English labels).
 fn ytm_ctx() -> Value {
-    json!({"client": {"clientName": "WEB_REMIX", "clientVersion": "1.20241111.01.00", "hl": "en", "gl": "US"}})
+    json!({"client": {"clientName": "WEB_REMIX", "clientVersion": YT_MUSIC_FALLBACK, "hl": "en"}})
 }
 
 /// The user's YouTube session (cookie header, SAPISID). When set, YouTube Music requests are personalised.
@@ -835,13 +1087,14 @@ fn yt_signed_in() -> bool {
     YT_AUTH.lock().map(|g| g.is_some()).unwrap_or(false)
 }
 
-async fn ytm_post(path: &str, body: Value) -> Result<Value, String> {
+async fn ytm_post(path: &str, mut body: Value) -> Result<Value, String> {
     use sha1::{Digest, Sha1};
     let sep = if path.contains('?') { '&' } else { '?' };
-    let mut req = client()
+    let req = client()
         .post(format!("https://music.youtube.com/youtubei/v1/{path}{sep}prettyPrint=false"))
         .header("Origin", "https://music.youtube.com")
         .header("Referer", "https://music.youtube.com/");
+    let mut req = yt_client(true, req, &mut body).await;
     if let Some((cookie, sapisid)) = YT_AUTH.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let hash = Sha1::digest(format!("{ts} {sapisid} https://music.youtube.com").as_bytes());
@@ -853,7 +1106,7 @@ async fn ytm_post(path: &str, body: Value) -> Result<Value, String> {
             .header("X-Origin", "https://music.youtube.com");
     }
     req.json(&body)
-        .send()
+        .guarded()
         .await
         .map_err(|e| e.to_string())?
         .json()
@@ -986,21 +1239,7 @@ pub async fn ytm_artist(id: &str, title: &str, art: &str) -> Result<Vec<Track>, 
 
 /// Regular YouTube video search (InnerTube WEB client) – fallback and MV lookup.
 pub async fn yt_search(q: &str) -> Result<Vec<Track>, String> {
-    let body = json!({
-        "context": {"client": {"clientName": "WEB", "clientVersion": "2.20241111.01.00", "hl": "en", "gl": "US"}},
-        "query": q,
-        "params": "EgIQAQ=="
-    });
-    let v: Value = client()
-        .post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
-        .header("Origin", "https://www.youtube.com")
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
+    let v = yt_post("search", json!({"context": yt_ctx("en"), "query": q, "params": "EgIQAQ=="})).await?;
     let mut items = Vec::new();
     walk(&v, "videoRenderer", &mut items);
     Ok(items
@@ -1030,7 +1269,7 @@ pub async fn yt_search(q: &str) -> Result<Vec<Track>, String> {
 // ───────────────────────── playlists, albums, radio ─────────────────────────
 
 /// A playlist or album found by search.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Collection {
     /// YouTube Music playlistId, SoundCloud playlist id or Spotify URI
     pub id: String,
@@ -1238,7 +1477,7 @@ pub async fn ytm_mix(video_id: &str, cont: Option<&str>) -> Result<(Vec<Track>, 
 // ───────────────────────── YouTube · Music (home page, signed in) ─────────────────────────
 
 /// A playlist from the YouTube home page: mostly Mixes ("Danh sách kết hợp"), played from `video` in `list`.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct FeedList {
     pub list: String,
     pub video: String,
@@ -1248,25 +1487,25 @@ pub struct FeedList {
 }
 
 /// A row of playlists; the first row has no title (the Music feed itself), the others keep YouTube's title.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct FeedShelf {
     pub title: String,
     pub items: Vec<FeedList>,
 }
 
-const YT_WEB_VERSION: &str = "2.20261119.07.00";
-
+/// The version, region and visitor id are filled in by `yt_post` (YouTube's current ones).
 fn yt_ctx(hl: &str) -> Value {
-    json!({"client": {"clientName": "WEB", "clientVersion": YT_WEB_VERSION, "hl": hl}})
+    json!({"client": {"clientName": "WEB", "clientVersion": YT_WEB_FALLBACK, "hl": hl}})
 }
 
 /// www.youtube.com InnerTube request, signed in with the user's YouTube session when there is one.
-async fn yt_post(path: &str, body: Value) -> Result<Value, String> {
+async fn yt_post(path: &str, mut body: Value) -> Result<Value, String> {
     use sha1::{Digest, Sha1};
-    let mut req = client()
+    let req = client()
         .post(format!("https://www.youtube.com/youtubei/v1/{path}?prettyPrint=false"))
         .header("Origin", "https://www.youtube.com")
         .header("Referer", "https://www.youtube.com/");
+    let mut req = yt_client(false, req, &mut body).await;
     if let Some((cookie, sapisid)) = YT_AUTH.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let hash = Sha1::digest(format!("{ts} {sapisid} https://www.youtube.com").as_bytes());
@@ -1277,7 +1516,7 @@ async fn yt_post(path: &str, body: Value) -> Result<Value, String> {
             .header("X-Goog-AuthUser", "0")
             .header("X-Origin", "https://www.youtube.com");
     }
-    let resp = req.json(&body).send().await.map_err(|e| e.to_string())?;
+    let resp = req.json(&body).guarded().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("YouTube answered {}", resp.status().as_u16()));
     }
@@ -1430,7 +1669,7 @@ async fn sc_client_id(refresh: bool) -> Result<String, String> {
     }
     let html = client()
         .get("https://soundcloud.com/")
-        .send()
+        .guarded()
         .await
         .map_err(|e| e.to_string())?
         .text()
@@ -1440,7 +1679,7 @@ async fn sc_client_id(refresh: bool) -> Result<String, String> {
     let idre = Regex::new(r#"client_id\s*[:=]\s*"([A-Za-z0-9]{32})""#).unwrap();
     let urls: Vec<String> = sre.captures_iter(&html).map(|c| c[1].to_string()).collect();
     for u in urls.iter().rev() {
-        if let Ok(r) = client().get(u).send().await {
+        if let Ok(r) = client().get(u).guarded().await {
             if let Ok(js) = r.text().await {
                 if let Some(c) = idre.captures(&js) {
                     let id = c[1].to_string();
@@ -1462,7 +1701,7 @@ async fn sc_get(path: &str) -> Result<Value, String> {
     loop {
         let r = client()
             .get(format!("https://api-v2.soundcloud.com{path}{sep}client_id={id}"))
-            .send()
+            .guarded()
             .await
             .map_err(|e| e.to_string())?;
         if (r.status().as_u16() == 401 || r.status().as_u16() == 403) && tries == 0 {
@@ -1577,77 +1816,17 @@ pub async fn sc_related(track_id: &str) -> Result<Vec<Track>, String> {
     Ok(arr.iter().filter_map(sc_track).collect())
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Cue {
     pub t: f64,
     pub text: String,
 }
 
 /// The YouTube video's own captions (CC), even though the player keeps them hidden.
-/// Manual captions win over auto-generated ones. Returns [] when there are none.
+/// YouTube now hides the plain caption files behind a proof-of-origin token, so this reads the
+/// "Show transcript" data the YouTube website itself uses (no phone-app client).
+/// Err when the video has none.
 pub async fn yt_captions(video_id: &str) -> Result<Vec<Cue>, String> {
-    let clients = [
-        json!({"clientName": "ANDROID", "clientVersion": "19.09.37", "androidSdkVersion": 30, "hl": "en", "gl": "US"}),
-        json!({"clientName": "WEB", "clientVersion": "2.20241111.01.00", "hl": "en", "gl": "US"}),
-    ];
-    for c in clients {
-        let body = json!({"context": {"client": c}, "videoId": video_id, "contentCheckOk": true, "racyCheckOk": true});
-        let ua = if c["clientName"] == "ANDROID" { "com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip" } else { "" };
-        let mut req = client().post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").json(&body);
-        if !ua.is_empty() {
-            req = req.header("User-Agent", ua);
-        } else {
-            req = req.header("Origin", "https://www.youtube.com");
-        }
-        let v: Value = match req.send().await {
-            Ok(r) => match r.json().await {
-                Ok(v) => v,
-                Err(_) => continue,
-            },
-            Err(_) => continue,
-        };
-        let tracks = v
-            .pointer("/captions/playerCaptionsTracklistRenderer/captionTracks")
-            .and_then(|t| t.as_array())
-            .cloned()
-            .unwrap_or_default();
-        if tracks.is_empty() {
-            continue;
-        }
-        let pick = tracks
-            .iter()
-            .find(|t| t.get("kind").and_then(|k| k.as_str()) != Some("asr"))
-            .or_else(|| tracks.first())
-            .unwrap();
-        let Some(base) = pick.get("baseUrl").and_then(|b| b.as_str()) else { continue };
-        let url = format!("{}&fmt=json3", base.replace("&fmt=srv3", ""));
-        let r: Value = match client().get(url).send().await {
-            Ok(r) => match r.json().await {
-                Ok(v) => v,
-                Err(_) => continue,
-            },
-            Err(_) => continue,
-        };
-        let mut out: Vec<Cue> = Vec::new();
-        for e in r.get("events").and_then(|e| e.as_array()).cloned().unwrap_or_default() {
-            let Some(segs) = e.get("segs").and_then(|s| s.as_array()) else { continue };
-            let t = e.get("tStartMs").and_then(|t| t.as_f64()).unwrap_or(0.0) / 1000.0;
-            let text: String = segs.iter().filter_map(|s| s.get("utf8").and_then(|u| u.as_str())).collect::<Vec<_>>().join("");
-            let text = text.replace('\n', " ").split_whitespace().collect::<Vec<_>>().join(" ");
-            if text.is_empty() || (text.starts_with('[') && text.ends_with(']') && text.len() < 4) {
-                continue;
-            }
-            if out.last().map(|l| l.text == text).unwrap_or(false) {
-                continue;
-            }
-            out.push(Cue { t, text });
-        }
-        if !out.is_empty() {
-            return Ok(out);
-        }
-    }
-    // YouTube now hides the plain timedtext files behind a proof-of-origin token (empty reply),
-    // so fall back to the same "Show transcript" data the YouTube website itself uses.
     yt_transcript(video_id).await
 }
 
@@ -1665,33 +1844,13 @@ fn find_key<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
 }
 
 async fn yt_transcript(video_id: &str) -> Result<Vec<Cue>, String> {
-    let ctx = json!({"client": {"clientName": "WEB", "clientVersion": "2.20250925.01.00", "hl": "en", "gl": "US"}});
-    let post = |url: &str, body: Value| {
-        client()
-            .post(url)
-            .header("Origin", "https://www.youtube.com")
-            .header("X-Youtube-Client-Name", "1")
-            .header("X-Youtube-Client-Version", "2.20250925.01.00")
-            .json(&body)
-            .send()
-    };
-    let next: Value = post("https://www.youtube.com/youtubei/v1/next?prettyPrint=false", json!({"context": ctx, "videoId": video_id}))
-        .await
-        .map_err(|e| format!("next: {e}"))?
-        .json()
-        .await
-        .map_err(|e| format!("next json: {e}"))?;
+    let next = yt_post("next", json!({"context": yt_ctx("en"), "videoId": video_id})).await.map_err(|e| format!("next: {e}"))?;
     let params = find_key(&next, "getTranscriptEndpoint")
         .and_then(|e| e.get("params"))
         .and_then(|p| p.as_str())
-        .ok_or_else(|| "this video has no transcript".to_string())?
+        .ok_or_else(|| NO_TRANSCRIPT.to_string())?
         .to_string();
-    let tr: Value = post("https://www.youtube.com/youtubei/v1/get_transcript?prettyPrint=false", json!({"context": ctx, "params": params}))
-        .await
-        .map_err(|e| format!("transcript: {e}"))?
-        .json()
-        .await
-        .map_err(|e| format!("transcript json: {e}"))?;
+    let tr = yt_post("get_transcript", json!({"context": yt_ctx("en"), "params": params})).await.map_err(|e| format!("transcript: {e}"))?;
     let segs = find_key(&tr, "initialSegments").and_then(|s| s.as_array()).cloned().unwrap_or_default();
     let mut out: Vec<Cue> = Vec::new();
     for sg in segs {
@@ -1713,11 +1872,14 @@ async fn yt_transcript(video_id: &str) -> Result<Vec<Cue>, String> {
         out.push(Cue { t, text });
     }
     if out.is_empty() {
-        Err("transcript is empty".into())
+        Err(NO_TRANSCRIPT.into())
     } else {
         Ok(out)
     }
 }
+
+/// The answer when a video has no captions at all (as opposed to "could not ask").
+pub const NO_TRANSCRIPT: &str = "this video has no transcript";
 
 // ───────────────────────── YouTube Music library (signed in) ─────────────────────────
 
@@ -1751,4 +1913,45 @@ pub async fn ytm_create_playlist(title: &str, video_ids: &[String]) -> Result<St
         return Err(e);
     }
     v.get("playlistId").and_then(|p| p.as_str()).map(String::from).ok_or_else(|| "YouTube did not create the playlist".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn services() {
+        assert_eq!(service("music.youtube.com"), "YouTube");
+        assert_eq!(service("www.youtube.com"), "YouTube");
+        assert_eq!(service("i.ytimg.com"), "YouTube images");
+        assert_eq!(service("lrclib.net"), "LRCLIB");
+        assert_eq!(service("music.163.com"), "NetEase Music");
+        assert_eq!(service("translate.googleapis.com"), "Google Translate");
+        assert_eq!(service("api-v2.soundcloud.com"), "SoundCloud");
+        assert_eq!(service("notyoutube.com"), "other");
+    }
+
+    #[test]
+    fn waits_grow_and_clear() {
+        let _ = slots("LRCLIB");
+        note("LRCLIB", Some(0));
+        assert!(paused("LRCLIB").unwrap() > 50);
+        note("LRCLIB", Some(0));
+        assert!(paused("LRCLIB").unwrap() > 110);
+        note("LRCLIB", Some(900)); // the service's own Retry-After wins when longer
+        assert!(paused("LRCLIB").unwrap() > 800);
+        note("LRCLIB", None);
+        assert!(paused("LRCLIB").is_none());
+    }
+
+    #[test]
+    fn page_config() {
+        let html = r#"<script>ytcfg.set({"INNERTUBE_CLIENT_VERSION":"1.20261208.01.00","INNERTUBE_CONTEXT":{"client":{"hl":"en","gl":"VN"}},"INNERTUBE_CONTEXT_GL":"VN","VISITOR_DATA":"CgtBYmNkRWZnSGlqayiA%3D%3D"});</script>"#;
+        let (v, gl, vis) = parse_cfg(html).unwrap();
+        assert_eq!((v.as_str(), gl.as_str(), vis.as_str()), ("1.20261208.01.00", "VN", "CgtBYmNkRWZnSGlqayiA%3D%3D"));
+        // no INNERTUBE_CONTEXT_GL: the region inside the context
+        let (_, gl, _) = parse_cfg(r#"{"INNERTUBE_CLIENT_VERSION":"2.20261210.00.00","client":{"gl":"JP"}}"#).unwrap();
+        assert_eq!(gl, "JP");
+        assert!(parse_cfg("<html>consent page</html>").is_none());
+    }
 }

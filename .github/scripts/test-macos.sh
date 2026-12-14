@@ -63,6 +63,8 @@ cap "4. Click the first top result: it plays from YouTube Music (real internet)"
 W=${D%x*}; H=${D#*x}
 /tmp/macwins click $(( W * 328 / 1000 )) $(( H * 483 / 1000 )); sleep 15
 shot 4-playing
+check "read YouTube Music's current web client version (no fixed version)" 'grep -q "\[net\] YouTube Music page config: version 1\." "$OUT/app.log"'
+check "YouTube did not ask Wallplayer to slow down" '! grep -q "\[net\] YouTube asked to slow down" "$OUT/app.log"'
 
 cap "5. Self-test (Ctrl+Shift+D): volume, desktop, YouTube"
 key 'keystroke "d" using {control down, shift down}'; sleep 6

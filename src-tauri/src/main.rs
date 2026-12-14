@@ -18,6 +18,7 @@ mod library;
 mod media;
 mod mirror;
 mod net;
+mod netcache;
 #[cfg_attr(not(windows), path = "unix/power.rs")]
 mod power;
 mod settings;
@@ -378,7 +379,7 @@ async fn media_control(action: String, value: Option<f64>) -> Result<(), String>
         .map_err(|e| e.to_string())?
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, serde::Deserialize)]
 struct SearchOut {
     source: String,
     needs_login: bool,
@@ -389,11 +390,24 @@ struct SearchOut {
 /// Search on the chosen platform.
 #[tauri::command]
 async fn search(app: AppHandle, platform: String, query: String) -> SearchOut {
+    let key = netcache::norm_key(&["search", &platform, &query]);
+    if let Some(out) = netcache::recent::<SearchOut>(&key) {
+        return out;
+    }
+    let out = search_now(&app, &platform, &query).await;
+    if out.error.is_none() && !out.tracks.is_empty() {
+        netcache::keep_recent(&key, &out);
+    }
+    out
+}
+
+async fn search_now(app: &AppHandle, platform: &str, query: &str) -> SearchOut {
+    let (app, query) = (app.clone(), query.to_string());
     let ok = |source: &str, r: Result<Vec<net::Track>, String>| match r {
         Ok(tracks) => SearchOut { source: source.into(), needs_login: false, error: None, tracks },
         Err(e) => SearchOut { source: source.into(), needs_login: false, error: Some(e), tracks: vec![] },
     };
-    match platform.as_str() {
+    match platform {
         "ytmusic" | "auto" => ok("ytmusic", net::ytm_search(&query).await),
         "youtube" => ok(
             "youtube",
@@ -426,7 +440,20 @@ async fn search(app: AppHandle, platform: String, query: String) -> SearchOut {
 /// Playlists and albums for the search panel (empty where the platform has none for us).
 #[tauri::command]
 async fn search_collections(app: AppHandle, platform: String, query: String) -> Vec<net::Collection> {
-    match platform.as_str() {
+    let key = netcache::norm_key(&["collections", &platform, &query]);
+    if let Some(out) = netcache::recent::<Vec<net::Collection>>(&key) {
+        return out;
+    }
+    let out = collections_now(&app, &platform, &query).await;
+    if !out.is_empty() {
+        netcache::keep_recent(&key, &out);
+    }
+    out
+}
+
+async fn collections_now(app: &AppHandle, platform: &str, query: &str) -> Vec<net::Collection> {
+    let (app, query) = (app.clone(), query.to_string());
+    match platform {
         "ytmusic" | "auto" | "youtube" => net::ytm_collections(&query).await.unwrap_or_default(),
         "soundcloud" => net::sc_collections(&query).await.unwrap_or_default(),
         "spotify" | "spotifyweb" => accounts::spotify_collections(&app, &query).await.unwrap_or_default(),
@@ -558,7 +585,15 @@ async fn radio(app: AppHandle, source: String, id: String) -> Result<Vec<net::Tr
 
 #[tauri::command]
 async fn search_rich(query: String) -> Result<net::Rich, String> {
-    net::ytm_rich(&query).await
+    let key = netcache::norm_key(&["rich", &query]);
+    if let Some(r) = netcache::recent::<net::Rich>(&key) {
+        return Ok(r);
+    }
+    let r = net::ytm_rich(&query).await?;
+    if !r.songs.is_empty() {
+        netcache::keep_recent(&key, &r);
+    }
+    Ok(r)
 }
 
 #[tauri::command]
@@ -617,37 +652,67 @@ async fn spotify_play(app: AppHandle, uri: String) -> Result<String, String> {
 
 #[tauri::command]
 async fn youtube_search(query: String) -> Result<Vec<String>, String> {
-    net::youtube_search(&query).await
+    // the music video of a song: the same for days
+    let key = netcache::norm_key(&["youtube_search", &query]);
+    netcache::remember(&key, 7 * netcache::DAY, |v: &Vec<String>| v.is_empty(), net::youtube_search(&query)).await
 }
 
 #[tauri::command]
 async fn yt_captions(video_id: String) -> Result<Vec<net::Cue>, String> {
-    net::yt_captions(&video_id).await
+    let key = format!("captions|{video_id}");
+    let ask = async {
+        match net::yt_captions(&video_id).await {
+            Err(e) if e.contains(net::NO_TRANSCRIPT) => Ok(vec![]),
+            r => r,
+        }
+    };
+    let cues = netcache::remember(&key, netcache::KEEP, |v: &Vec<net::Cue>| v.is_empty(), ask).await?;
+    if cues.is_empty() {
+        Err(net::NO_TRANSCRIPT.into())
+    } else {
+        Ok(cues)
+    }
 }
 
 #[tauri::command]
 async fn lyrics(artist: String, title: String, duration: Option<f64>) -> Result<Option<net::Lyrics>, String> {
-    net::lyrics(&artist, &title, duration).await
+    let d = duration.map(|d| d.round().to_string()).unwrap_or_default();
+    let key = netcache::norm_key(&["lyrics", &artist, &title, &d]);
+    netcache::remember(&key, netcache::KEEP, |l: &Option<net::Lyrics>| l.is_none(), net::lyrics(&artist, &title, duration)).await
 }
 
 #[tauri::command]
 async fn lyrics_words(artist: String, title: String, duration: Option<f64>, id: Option<i64>) -> Result<Option<String>, String> {
-    net::lyrics_words(&artist, &title, duration, id).await
+    let d = duration.map(|d| d.round().to_string()).unwrap_or_default();
+    let i = id.map(|i| i.to_string()).unwrap_or_default();
+    let key = netcache::norm_key(&["words", &artist, &title, &d, &i]);
+    netcache::remember(&key, netcache::KEEP, |w: &Option<String>| w.is_none(), net::lyrics_words(&artist, &title, duration, id)).await
 }
 
 #[tauri::command]
 async fn lyrics_search(query: String) -> Result<Vec<net::Lyrics>, String> {
-    net::lyrics_search(&query).await
+    let key = netcache::norm_key(&["lyrics_search", &query]);
+    if let Some(v) = netcache::recent::<Vec<net::Lyrics>>(&key) {
+        return Ok(v);
+    }
+    let v = net::lyrics_search(&query).await?;
+    if !v.is_empty() {
+        netcache::keep_recent(&key, &v);
+    }
+    Ok(v)
 }
 
 #[tauri::command]
 async fn lyrics_page(url: String) -> Result<String, String> {
-    net::genius_page(&url).await
+    let key = format!("genius|{url}");
+    netcache::remember(&key, netcache::KEEP, |t: &String| t.is_empty(), net::genius_page(&url)).await
 }
 
 #[tauri::command]
 async fn translate(lines: Vec<String>, target: String) -> Result<net::Translated, String> {
-    net::translate(lines, &target).await
+    let key = format!("translate|{}|{}", target.trim().to_lowercase(), lines.join("\n"));
+    let empty = |t: &net::Translated| t.lines.iter().all(|l| l.trim().is_empty());
+    netcache::remember(&key, netcache::KEEP, empty, net::translate(lines.clone(), &target)).await
 }
 
 #[tauri::command]
@@ -1052,6 +1117,9 @@ fn main() {
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
+
+            // answers from the web kept on this computer (lyrics, translations, captions…)
+            netcache::init(app.path().app_cache_dir().ok());
 
             // settings
             let s = settings::load(&handle);

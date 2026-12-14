@@ -274,12 +274,16 @@ Press Ctrl + Shift + D (or Settings → General → Self-test) to check the Wind
 
 UNINSTALLING
 In the tray menu untick "Start with Windows", then "Quit Wallplayer", and delete the Wallplayer folder.
-To remove settings and sign-ins too, delete the com.tan.wallplayer folders in %APPDATA% and %LOCALAPPDATA%.
+To remove settings, sign-ins and the saved lyrics too, delete the com.tan.wallplayer folders in %APPDATA% and
+%LOCALAPPDATA% (Linux: ~/.config and ~/.cache; macOS: ~/Library/Application Support and ~/Library/Caches).
 
 PRIVACY
 No account, no analytics, nothing is sent to the authors. On its own Wallplayer only contacts GitHub once
 at start to look for a new version (you can turn it off). Other services (YouTube, SoundCloud, Spotify,
 lyrics, translation) are used only when you use that feature. Details: PRIVACY.md on GitHub.
+Lyrics, translations, captions and music-video lookups are kept on your PC for up to 30 days (searches for
+15 minutes), so a song played again asks nothing. If a service says Wallplayer asks too often, Wallplayer
+leaves it alone for a few minutes and uses the other sources meanwhile.
 
 LINUX AND MACOS (PREVIEW)
 These builds have not been tried on a real Linux PC or Mac yet. Each system has its own zip on the

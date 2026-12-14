@@ -200,6 +200,7 @@ window.WP_VI = {
   /* texts with a variable part: [pattern, replacement]; a function gets (match, tr) */
   patterns: [
     [/^Search from anywhere: (.+)$/, 'Tìm nhạc từ mọi nơi: $1'], [/^Show \/ hide desktop icons: (.+)$/, 'Hiện / ẩn icon desktop: $1'], [/^Back to (.+)$/, 'Về $1'],
+    [/^(.+) asked Wallplayer to slow down — try again a little later$/, '$1 yêu cầu Wallplayer tạm chậm lại — thử lại sau ít phút'],
     [/^Search (.+)$/, 'Tìm trên $1'],
     [/^Open in (.+)$/, 'Mở trên $1'],
     [/^Up next on (.+)$/, 'Tiếp theo trên $1'],
