@@ -584,6 +584,12 @@ async fn radio(app: AppHandle, source: String, id: String) -> Result<Vec<net::Tr
     }
 }
 
+/// What YouTube Music suggests while typing (often from a list already asked: see net.rs).
+#[tauri::command]
+async fn typing_suggestions(query: String) -> Result<Vec<String>, String> {
+    net::ytm_typing_suggestions(&query).await
+}
+
 #[tauri::command]
 async fn search_rich(query: String) -> Result<net::Rich, String> {
     let key = netcache::norm_key(&["rich", &query]);
@@ -1097,6 +1103,7 @@ fn main() {
             set_search_key,
             capture_mouse_bind,
             search_rich,
+            typing_suggestions,
             browse_artist,
             suggest,
             lyrics,
@@ -1128,7 +1135,17 @@ fn main() {
             netcache::init(app.path().app_cache_dir().ok());
             // YouTube requests go out from Wallplayer's own web engine (see ytbridge.rs)
             ytbridge::init(&handle);
-            ytbridge::warm();
+            {
+                // first start after an update that asks for it: a fresh YouTube visitor (sign-ins kept),
+                // then the YouTube Music page opens so the first search does not wait for it
+                let h = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    accounts::fresh_youtube_once(&h).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    ytbridge::warm().await;
+                });
+            }
 
             // settings
             let s = settings::load(&handle);

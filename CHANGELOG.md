@@ -3,6 +3,17 @@
 Each section is the release notes of one version. The release workflow publishes
 the section that matches the version in `src-tauri/Cargo.toml`.
 
+## 1.0.27
+
+### New
+- Search works like YouTube's own apps and NewPipe, FreeTube or Metrolist: typing only suggests, and the home content (Recently played, Music for you) stays on screen. Press Enter, the new "Enter ↵" button in the field, or a suggestion to search; the results then take the place of the home content. Clearing the field brings the home content back.
+- Typing suggestions are back, two kinds in one row:
+  - Yours, with a clock icon, shown as you type, with no request at all: searches you made before, singers and songs you played, liked songs and saved playlists. Typing without accents finds words with accents ("nang tho" → "Nàng Thơ"). Kept only on your PC.
+  - YouTube Music's, 0.3 s after you stop typing. Typing on reuses the list already received while it still gives 3 suggestions or more, and a phrase asked is remembered for a day, so most keystrokes ask YouTube nothing.
+
+### Changed
+- The first start of this version clears the cookies YouTube recognises a visitor by (and YouTube's own storage in Wallplayer's hidden YouTube pages), so YouTube sees a new visitor. Every sign-in (YouTube, SoundCloud, Spotify, TikTok) and all of Wallplayer's own data stay.
+
 ## 1.0.26
 
 ### Changed

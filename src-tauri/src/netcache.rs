@@ -126,6 +126,19 @@ where
     r
 }
 
+/// A saved answer to `key` not older than `keep`, without asking anything.
+pub fn peek<T: DeserializeOwned>(key: &str, keep: Duration) -> Option<T> {
+    let (age, v) = read(key)?;
+    (age < keep).then(|| serde_json::from_value(v).ok()).flatten()
+}
+
+/// Saves an answer for `peek`.
+pub fn save<T: Serialize>(key: &str, value: &T) {
+    if let Ok(v) = serde_json::to_value(value) {
+        write(key, &v);
+    }
+}
+
 /// A search answered in the last `RECENT`.
 pub fn recent<T: DeserializeOwned>(key: &str) -> Option<T> {
     let mut g = MEM.lock().unwrap_or_else(|e| e.into_inner());

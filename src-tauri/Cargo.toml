@@ -1,6 +1,6 @@
 [package]
 name = "wallplayer"
-version = "1.0.26"
+version = "1.0.27"
 description = "Desktop wallpaper music player skin"
 edition = "2021"
 

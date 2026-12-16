@@ -40,6 +40,9 @@ are kept in `%LOCALAPPDATA%\com.tan.wallplayer\web-cache` (Linux: `~/.cache/com.
 macOS: `~/Library/Caches/com.tan.wallplayer`) for up to 30 days, so the same song is not looked up
 again. Search results are kept in memory for 15 minutes only.
 
+Your last 50 searches are kept in Wallplayer's own storage on your PC, to suggest them
+again while you type. They are never sent anywhere.
+
 ## Changes on your PC
 
 - **Hide desktop icons** (on by default, tray menu): the icons are hidden while Wallplayer runs and come back when it quits.

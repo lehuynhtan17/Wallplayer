@@ -159,6 +159,9 @@ async fn ensure(site: Site) -> Result<WebviewWindow, Down> {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    if WIPE[site.i()].swap(false, Ordering::SeqCst) && w.eval(WIPE_JS).is_ok() {
+        eprintln!("[bridge] {} storage cleared", site.host());
+    }
     Ok(w)
 }
 
@@ -178,12 +181,21 @@ async fn eval_get(w: &WebviewWindow, js: String) -> Result<String, String> {
     }
 }
 
-/// Starts warming the YouTube Music page at app start, so the first search does not wait for it.
-pub fn warm() {
-    tauri::async_runtime::spawn(async {
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        let _ = ensure(Site::Music).await;
-    });
+/// Opens the YouTube Music page at app start, so the first search does not wait for it.
+pub async fn warm() {
+    let _ = ensure(Site::Music).await;
+}
+
+/// Set by `accounts::fresh_youtube_once`: the next time each page is ready, YouTube's own storage
+/// on that site (local storage, databases, caches) is emptied, with its visitor cookies.
+static WIPE: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+const WIPE_JS: &str = "try{localStorage.clear();sessionStorage.clear()}catch(e){}\
+try{indexedDB.databases&&indexedDB.databases().then(l=>l.forEach(d=>d.name&&indexedDB.deleteDatabase(d.name)))}catch(e){}\
+try{self.caches&&caches.keys().then(k=>k.forEach(n=>caches.delete(n)))}catch(e){}";
+
+pub fn wipe_storage_next() {
+    WIPE[0].store(true, Ordering::SeqCst);
+    WIPE[1].store(true, Ordering::SeqCst);
 }
 
 /// Sends `req` from `site`'s page and waits for the answer (at most 20 s).
@@ -214,6 +226,11 @@ pub async fn call(site: Site, req: &Req<'_>) -> Result<Resp, Down> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wipe_script_parses_as_one_line() {
+        assert!(!WIPE_JS.contains('\n') && WIPE_JS.contains("localStorage.clear()"));
+    }
 
     #[test]
     fn request_shape() {

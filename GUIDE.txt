@@ -288,6 +288,10 @@ YouTube is asked by Wallplayer's own web engine (the one that plays the videos),
 with your own YouTube cookies: exactly like YouTube Music in a browser. A search asks YouTube once; the full
 list of albums and playlists loads when you open the Playlists tab. If YouTube still asks Wallplayer to slow
 down, wait a few minutes, or sign in to YouTube (Settings → Accounts).
+Search: typing only suggests; press Enter (or click a suggestion) to search.
+Typing suggestions: yours first (clock icon: searches you made, singers and songs you played, liked songs, saved
+playlists; kept on your PC only, shown at once), then YouTube Music's when you stop typing (often reused from
+what you typed before, so YouTube is rarely asked).
 
 LINUX AND MACOS (PREVIEW)
 These builds have not been tried on a real Linux PC or Mac yet. Each system has its own zip on the

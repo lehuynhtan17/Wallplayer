@@ -268,6 +268,8 @@ img{display:block}
 #qClear{display:none;width:2.2rem;height:2.2rem;margin-right:-.3rem;background:rgba(255,255,255,.16);color:rgba(255,255,255,.85)}
 #qClear .ico{width:1.2rem;height:1.2rem;stroke-width:2.4}
 #qClear:hover{background:rgba(255,255,255,.28);color:#fff}
+#qEnter{display:none;flex:none;width:auto;height:2.2rem;padding:0 .75rem;border-radius:.7rem;border:1px solid rgba(255,255,255,.2);color:rgba(255,255,255,.62);font:600 1.05rem Inter,system-ui,sans-serif;white-space:nowrap}
+#qEnter:hover{background:rgba(255,255,255,.14);color:#fff}#searchBox.pending #qEnter{display:inline-flex;align-items:center}
 #searchBox:has(#q:not(:placeholder-shown)) #qClear{display:grid}
 #searchBox:hover .sbtns{opacity:1}
 .sbtns .b{width:2.8rem;height:2.8rem}
@@ -338,7 +340,7 @@ img{display:block}
 .rlabel small{font-size:1rem;font-weight:500;color:var(--txt3)}
 .rtabs{display:flex;gap:.6rem;margin:0 0 1.2rem .1rem}.rtabs:empty{display:none}.rtabs button{padding:.55rem 1.4rem;border-radius:2rem;background:rgba(255,255,255,.08);font-size:1.15rem;font-weight:700;color:var(--txt2);transition:.2s}.rtabs button:hover{background:rgba(255,255,255,.16);color:var(--txt)}.rtabs button.on{background:#fff;color:#111}.rtabs small{opacity:.6;font-weight:600;margin-left:.3rem}
 .rgrid{display:flex;flex-wrap:wrap;gap:1.4rem 1.1rem;margin-bottom:1.3rem}
-.rsug{display:flex;gap:.6rem;flex-wrap:wrap;margin:0 0 1.1rem .1rem}.rsug:empty{display:none}.rsug button{padding:.5rem 1.1rem;border-radius:2rem;background:rgba(255,255,255,.1);font-size:1.1rem;font-weight:600;color:var(--txt);transition:.2s}.rsug button:hover{background:rgba(255,255,255,.2)}
+.rsug{display:flex;gap:.6rem;flex-wrap:wrap;margin:0 0 1.1rem .1rem}.rsug:empty{display:none}.rsug button{padding:.5rem 1.1rem;border-radius:2rem;background:rgba(255,255,255,.1);font-size:1.1rem;font-weight:600;color:var(--txt);transition:.2s}.rsug button:hover{background:rgba(255,255,255,.2)}.rsug button.h{display:inline-flex;align-items:center;gap:.45rem;padding-left:.85rem}.rsug button .ico{width:1.2rem;height:1.2rem;opacity:.6;flex:none}
 .rc.art .ra{border-radius:50%}.rc.art b,.rc.art span{text-align:center}.rc.busy{opacity:.5;pointer-events:none}
 .rrow{display:flex;gap:1.1rem;overflow-x:auto;scrollbar-width:none;padding-bottom:.3rem;margin-bottom:1.3rem;min-height:2rem}
 .rrow::-webkit-scrollbar{display:none}
@@ -912,7 +914,7 @@ button.tta:hover b{text-decoration:underline;text-underline-offset:.25rem}
       <div class="rlabel" id="rColLabel" style="display:none">Playlists &amp; albums</div><div class="rrow" id="rCols"></div>
       <div class="rlabel" id="rSongsLabel">Songs</div><div id="rSongs"></div>
     </div>
-    <div id="searchBox"><span id="sIco"></span><input id="q" placeholder="Search YouTube Music" spellcheck="false" autocomplete="off"><button class="b" id="qClear" type="button" title="Clear"></button>
+    <div id="searchBox"><span id="sIco"></span><input id="q" placeholder="Search YouTube Music" spellcheck="false" autocomplete="off"><button class="b" id="qEnter" type="button" title="Search">Enter ↵</button><button class="b" id="qClear" type="button" title="Clear"></button>
       <span class="sbtns"><button class="b" id="mvBtn" type="button" title="Music video wallpaper"></button><button class="b" id="focusBtn" type="button" title="Hide UI  (H)"></button></span></div>
     <div id="bar" class="glass">
       <button class="b" id="platBtn" title="Platform"></button>
@@ -3041,20 +3043,24 @@ $('#flowWrap').addEventListener('pointerdown', e => {
 
 /* ════════════════════ search (panel above the field; choosing a song turns the results into the playlist) ════════════════════ */
 function openSearch(){ closeMenus(); if (S.hide.search){ S.hide.search = false; applyHide() } $('#q').focus(); showSearch() }
-function showSearch(){ app.classList.add('searching'); if (!$('#q').value.trim()) renderResults(null); else if (!S.results.length) doSearch($('#q').value) }
+function showSearch(){ app.classList.add('searching'); if (!$('#q').value.trim()) renderResults(null); else if (S.resKind !== 'search'){ renderResults(null); renderSug() } markPending() }
 function closeSearch(){ app.classList.remove('searching'); $('#q').blur(); if (S.ui.peek && T) invoke('peek', {on: false}) }
 function updatePlaceholder(){ $('#q').placeholder = `Search ${platById(searchPlatform()).name}`; $('#sIco').innerHTML = I.search }
 $('#searchBox').addEventListener('mousedown', e => { if (!e.target.closest('button') && e.target !== $('#q')){ e.preventDefault(); $('#q').focus() } });
 $('#q').addEventListener('focus', showSearch);
 let sTimer = 0;
-$('#q').addEventListener('input', () => { clearTimeout(sTimer); const v = $('#q').value; app.classList.add('searching'); if (v.trim()) $('#rFeed').innerHTML = '';
-  if (!v.trim()){ S.results = []; renderResults(null); return }
-  // one search when typing stops (0.6 s), from 2 letters: fewer requests to YouTube
-  if ([...v.trim()].length < 2) return; sTimer = setTimeout(() => doSearch(v), 600) });
+$('#q').addEventListener('input', () => { clearTimeout(sTimer); const v = $('#q').value; app.classList.add('searching');
+  if (!v.trim()){ S.results = []; S.lastQ = ''; renderResults(null); markPending(); return }
+  // as in YouTube, NewPipe, FreeTube, Metrolist: typing only suggests (what is shown stays); Enter or a suggestion searches
+  renderSug(); markPending();   // your own suggestions at once (on this computer), YouTube's already asked ones filtered
+  if ([...v.trim()].length >= 2 && (T || window.__sugDemo) && ['ytmusic', 'youtube'].includes(searchPlatform())) sTimer = setTimeout(() => loadYTSug(v.trim()), 300) });
+/* typed but not searched yet: the field shows "Enter ↵" */
+function markPending(){ const v = $('#q').value.trim(); $('#searchBox').classList.toggle('pending', !!v && !(S.resKind === 'search' && plainText(v) === plainText(S.lastQ || ''))) }
 async function doSearch(q){
-  q = q.trim(); const seq = ++S.searchSeq; if (!q) return;
+  q = q.trim(); const seq = ++S.searchSeq; if (!q) return; clearTimeout(sTimer);
   if (searchPlatform() === 'tiktok') return;   // TikTok: Enter opens the search as a vertical feed
-  $('#rTop').innerHTML = '<div class="skel"></div>'.repeat(5); $('#rSongs').innerHTML = ''; $('#rCta').innerHTML = ''; $('#rEnt').innerHTML = ''; $('#rSug').innerHTML = ''; $('#rCols').innerHTML = ''; $('#rColLabel').style.display = 'none'; $('#rFeed').innerHTML = '';
+  S.lastQ = q; rememberSearch(q); $('#searchBox').classList.remove('pending');
+  $('#rTop').innerHTML = '<div class="skel"></div>'.repeat(5); $('#rSongs').innerHTML = ''; $('#rCta').innerHTML = ''; $('#rEnt').innerHTML = ''; $('#rCols').innerHTML = ''; $('#rColLabel').style.display = 'none'; $('#rFeed').innerHTML = '';
   const plat = searchPlatform(); let res = [], meta = {source: plat, needs_login: false}; S.rich = null; S.rtab = 'all'; S.cols = [];
   if (T){
     if (plat === 'ytmusic'){ try { const r = await invoke('search_rich', {query: q}); if (r && r.songs && r.songs.length){ S.rich = r; res = r.songs.map(mapTrack); meta = {source: plat, needs_login: false} } } catch(e){} }
@@ -3225,7 +3231,7 @@ async function loadFeed(force){
 }
 function renderFeed(){
   const el = $('#rFeed'); if (!el) return;
-  if (!feedOn() || $('#q').value.trim() || S.resKind !== 'recent'){ el.innerHTML = ''; return }
+  if (!feedOn() || S.resKind !== 'recent'){ el.innerHTML = ''; return }
   const yt = platById('youtube').icon;
   if (!(S.acc && S.acc.youtube)){
     el.innerHTML = S.acc && !store.get('feedCtaOff', false) ? `<div class="rcta">${yt}<span>Sign in to YouTube to see the playlists YouTube picks for you.</span><button class="abtn pri" data-acc="1">Sign in</button><button class="b sm fx" data-feedx="1" title="Hide">${I.xs}</button></div>` : '';
@@ -3280,7 +3286,7 @@ S.rtab = 'all'; S.cols = [];
 const artHTML = (e, j) => `<div class="rc ent art" data-e="${j}"><div class="ra"><img src="${esc(e.art || '')}" alt="" loading="lazy"><span class="pl">${I.play}</span></div><b>${esc(e.title)}</b><span>${esc(e.sub || 'Artist')}</span></div>`;
 function renderTabs(){
   const tabs = $('#rTabs'), q = $('#q').value.trim();
-  if (!q || !S.results.length && !S.cols.length && !S.rich){ tabs.innerHTML = ''; return }
+  if (!q || S.resKind === 'recent' || !S.results.length && !S.cols.length && !S.rich){ tabs.innerHTML = ''; return }
   const n = {song: S.results.length, artist: S.rich ? (S.rich.artists || []).length : -1, playlist: S.cols.length};
   const list = [['all', 'All'], ['song', 'Songs'], ['artist', 'Singers'], ['playlist', 'Playlists']].filter(([k]) => k !== 'artist' || n.artist >= 0);
   if (!list.some(([k]) => k === S.rtab)) S.rtab = 'all';
@@ -3300,7 +3306,7 @@ function applyTab(){
     : `<div class="rlabel">Singers</div><div class="rrow">${S.ents.map(artHTML).join('')}</div>`;
   // playlists & albums
   // search just opened (nothing typed): recent playlists under the recent songs
-  if (!$('#q').value.trim() && S.resKind === 'recent'){
+  if (S.resKind === 'recent'){
     const rc = S.recentCols || []; S.cols = rc.slice();
     $('#rColLabel').textContent = 'Recent playlists'; $('#rColLabel').style.display = rc.length ? '' : 'none';
     $('#rCols').className = 'rrow'; $('#rCols').innerHTML = rc.map(colHTML).join(''); return;
@@ -3313,8 +3319,40 @@ function applyTab(){
 }
 function renderRich(){
   const r = S.rich;
-  $('#rSug').innerHTML = r ? (r.suggestions || []).slice(0, 6).map(t => `<button data-s="${esc(t)}">${esc(t)}</button>`).join('') : '';
-  renderTabs(); applyTab();
+  renderSug(); renderTabs(); applyTab();
+}
+/* typing suggestions: yours first (searches you made, singers and songs you played, liked songs, saved playlists;
+   all kept on this computer, shown at once), then YouTube Music's (asked once per pause at most, often reused) */
+S.searchHist = store.get('searchHist', []) || []; S.sugQ = ''; S.sugYT = [];
+function rememberSearch(q){
+  q = String(q || '').trim(); if ([...q].length < 2) return; const k = plainText(q);
+  S.searchHist = [q, ...S.searchHist.filter(h => plainText(h) !== k)].slice(0, 50); store.set('searchHist', S.searchHist);
+}
+const sugFits = (text, n) => { const p = plainText(text).replace(/\s+/g, ' ').trim(); return p !== n && (p.startsWith(n) || p.includes(' ' + n)) };
+function localSugs(q){
+  const n = plainText(q).replace(/\s+/g, ' ').trim(); if (!n) return [];
+  const out = [], seen = new Set();
+  const add = t => { t = String(t || '').trim(); const k = plainText(t); if (!t || seen.has(k) || !sugFits(t, n)) return; seen.add(k); out.push(t) };
+  S.searchHist.forEach(add);
+  const singers = new Map();   // singers you played, most played first
+  S.history.forEach(t => String(t.artist || '').split(/\s*(?:,|&|\bfeat\.?|\bft\.?|\bx\b)\s*/i).forEach(a => { a = a.trim(); if (a) singers.set(a, (singers.get(a) || 0) + 1) }));
+  [...singers].sort((a, b) => b[1] - a[1]).forEach(([a]) => add(a));
+  S.history.forEach(t => add(`${t.title} ${String(t.artist || '').split(',')[0]}`.trim()));
+  [...S.liked].forEach(k => { const [ti, ar] = k.split('|'); add(`${ti} ${String(ar || '').split(',')[0]}`.trim()) });
+  (S.savedCols || []).concat(S.recentCols || []).forEach(c => add(c.title));
+  return out.slice(0, 4);
+}
+function renderSug(){
+  const q = $('#q').value.trim(); if (!q){ $('#rSug').innerHTML = ''; return }
+  const n = plainText(q).replace(/\s+/g, ' ').trim(), mine = localSugs(q), seen = new Set(mine.map(plainText));
+  // YouTube's list of this phrase or of a shorter one, while it still fits what is typed
+  const yt = plainText(S.sugQ).trim() && n.startsWith(plainText(S.sugQ).replace(/\s+/g, ' ').trim()) ? S.sugYT.filter(t => { const k = plainText(t); if (seen.has(k) || !sugFits(t, n)) return false; seen.add(k); return true }) : [];
+  $('#rSug').innerHTML = mine.map(t => `<button class="h" data-s="${esc(t)}">${I.history}${esc(t)}</button>`).join('')
+    + yt.slice(0, 8 - mine.length).map(t => `<button data-s="${esc(t)}">${esc(t)}</button>`).join('');
+}
+async function loadYTSug(q){
+  try { const list = T ? await invoke('typing_suggestions', {query: q}) : window.__sugDemo(q); const now = plainText($('#q').value).trim();
+    if (!now.startsWith(plainText(q).trim())) return; S.sugQ = q; S.sugYT = list || []; renderSug() } catch(e){}
 }
 $('#rTabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); S.rtab = b.dataset.t; renderTabs(); applyTab(); $('#results').scrollTop = 0; if (S.rtab === 'playlist') loadFullCols() });
 // a singer: play the singer's best songs
@@ -3329,7 +3367,7 @@ async function openArtist(j, el){
   } catch(err){ toast("Couldn't open this singer — try another") }
   if (el) el.classList.remove('busy');
 }
-$('#rEnt').addEventListener('click', e => { const c = e.target.closest('.ent'); if (c){ e.stopPropagation(); openArtist(+c.dataset.e, c) } });
+$('#rEnt').addEventListener('click', e => { const c = e.target.closest('.ent'); if (c){ e.stopPropagation(); rememberSearch($('#q').value); openArtist(+c.dataset.e, c) } });
 $('#rSug').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); $('#q').value = b.dataset.s; $('#q').focus(); doSearch(b.dataset.s) });
 const qaHTML = i => `<span class="qa"><button class="b sm" data-qn="${i}" title="Play next">${I.playNext}</button><button class="b sm" data-qa="${i}" title="Add to playlist">${I.addQ}</button></span>`;
 const cardHTML = (t, i) => `<div class="rc" data-i="${i}"><div class="ra"><img src="${esc(t.art || '')}" alt="" loading="lazy"><span class="pl">${I.play}</span>${qaHTML(i)}</div><b>${esc(t.title)}</b><span>Song · ${esc(t.artist)}</span></div>`;
@@ -3355,7 +3393,7 @@ async function pickSong(t, list){
   }
 }
 function chooseResult(i){
-  const t = S.results[i]; if (!t) return; const list = S.results.slice(); closeSearch();
+  const t = S.results[i]; if (!t) return; const list = S.results.slice(); if (S.resKind === 'search') rememberSearch($('#q').value); closeSearch();
   if (isYouTube(t)){ pickSong(t, list); return }
   S.qLabel = `Songs like ${t.title}`; playTrack(t, list);
 }
@@ -3369,11 +3407,13 @@ $('#rSongs').addEventListener('click', e => {
   const c = e.target.closest('.srow'); if (c) chooseResult(+c.dataset.i) });
 $('#rCols').addEventListener('click', e => {
   const sv = e.target.closest('[data-save]'); if (sv){ e.stopPropagation(); saveCol(S.cols[+sv.dataset.save], sv); return }
-  const c = e.target.closest('.rc'); if (c) playCollection(S.cols[+c.dataset.c]) });
+  const c = e.target.closest('.rc'); if (c){ if ($('#q').value.trim()) rememberSearch($('#q').value); playCollection(S.cols[+c.dataset.c]) } });
 $('#rCta').addEventListener('click', e => { if (e.target.closest('[data-acc]')){ e.stopPropagation(); openAccounts() } });
 $('#q').addEventListener('keydown', e => {
   if (e.key === 'Escape'){ e.preventDefault(); closeSearch(); return }
   if (TT.on){ if (e.key === 'Enter'){ e.preventDefault(); const q = $('#q').value.trim(); if (q){ TT.feed('search', q); closeSearch() } } return }
+  if (e.key === 'Enter' && e.isComposing) return;   // the keyboard is still composing a letter
+  if (e.key === 'Enter' && $('#searchBox').classList.contains('pending')){ e.preventDefault(); doSearch($('#q').value); return }   // search what was typed
   if (S.rtab !== 'song' && S.rich){ if (e.key === 'Enter'){ e.preventDefault(); const c = document.querySelector('#rEnt .ent'); c && openEntity(+c.dataset.e, c) } return }
   const n = Math.min(S.results.length, 25); if (!n) return;
   if (e.key === 'ArrowDown'){ e.preventDefault(); S.resSel = (S.resSel + 1) % n; hiSel() }
@@ -4034,6 +4074,7 @@ function bindMouse(e){
 function setBare(on){ app.classList.toggle('bare', on); closeMenus(); if (on){ closeSearch(); toast(islandWant() ? 'Collapsed — point at the island at the top for the controls' : 'UI hidden — press H or double-click to show') } islandSync() }
 $('#eyeBtn').onclick = e => { e.stopPropagation(); if (app.classList.contains('lyricsmode') || S.hide.flow){ if (S.hide.flow){ S.hide.flow = false; applyHide() } setLyricsMode(false) } else setLyricsMode(true) };
 // search field: ✕ empties it
+$('#qEnter').onclick = e => { e.stopPropagation(); doSearch($('#q').value); $('#q').focus() };
 $('#qClear').onclick = e => { e.stopPropagation(); const q = $('#q'); q.value = ''; q.dispatchEvent(new Event('input')); q.focus() };
 $('#focusBtn').onclick = e => { e.stopPropagation(); setBare(true) };
 $('#restoreBtn').onclick = e => { e.stopPropagation(); setBare(false) };

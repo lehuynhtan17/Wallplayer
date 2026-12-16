@@ -97,7 +97,7 @@ t xdotool key ctrl+alt+space
 for i in $(seq 1 20); do t xprop -id $W _NET_WM_STATE | grep -q ABOVE && break; sleep 0.3; done
 check "Ctrl+Alt+Space raises the skin" 't xprop -id $W _NET_WM_STATE | grep -q ABOVE'
 { echo "  skin: $(t xprop -id $W _NET_WM_WINDOW_TYPE _NET_WM_STATE | tr '\n' ' ')"; echo "  active: $(t xprop -root _NET_ACTIVE_WINDOW)"; } >> "$OUT/checks.txt"
-t xdotool type --delay 110 "nang tho hoang dung"; sleep 3
+t xdotool type --delay 110 "nang tho hoang dung"; sleep 1; t xdotool key Return; sleep 3   # typing only suggests: Enter searches
 
 cap "5. Switch to another app: the skin goes back to the wallpaper layer"
 t xdotool key Escape; sleep 0.5
@@ -152,8 +152,9 @@ t xdotool key ctrl+alt+space
 for i in $(seq 1 20); do t xprop -id $W _NET_WM_STATE | grep -q ABOVE && break; sleep 0.3; done
 sleep 1
 check "Ctrl+Alt+Space right after clicking the skin raises it" 't xprop -id $W _NET_WM_STATE | grep -q ABOVE'
-t xdotool key ctrl+a; t xdotool type --delay 90 "nang tho hoang dung"; sleep 7
+t xdotool key ctrl+a; t xdotool type --delay 90 "nang tho hoang dung"; sleep 1; t xdotool key Return; sleep 7
 click 672 465; sleep 14
+check "fresh YouTube visitor on the first start (sign-ins kept)" 'grep -q "\[net\] fresh YouTube visitor" "$OUT/app.log"'
 check "YouTube requests go out from the app's own web engine" 'grep -q "\[bridge\] music.youtube.com ready" "$OUT/app.log" && ! grep -q "unavailable" "$OUT/app.log"'
 check "read YouTube Music's current web client version (no fixed version)" 'grep -q "\[net\] YouTube Music page config: version 1\." "$OUT/app.log"'
 check "YouTube did not ask Wallplayer to slow down" '! grep -q "\[net\] YouTube asked to slow down" "$OUT/app.log"'

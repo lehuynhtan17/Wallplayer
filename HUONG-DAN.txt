@@ -239,6 +239,10 @@ QUYỀN RIÊNG TƯ
   YouTube của bạn: giống hệt YouTube Music trên trình duyệt. Mỗi lần tìm chỉ hỏi YouTube một lần; danh sách album và
   playlist đầy đủ tải khi bạn mở tab Playlist. Nếu YouTube vẫn yêu cầu chậm lại: chờ vài phút, hoặc đăng nhập YouTube
   (Cài đặt → Tài khoản).
+- Tìm kiếm: gõ chỉ hiện gợi ý; bấm Enter (hoặc bấm một gợi ý) mới tìm.
+- Gợi ý khi gõ: của bạn trước (icon đồng hồ: những lần tìm trước, ca sĩ và bài đã nghe, bài đã thích, playlist đã lưu;
+  chỉ lưu trên máy, hiện ngay), rồi gợi ý của YouTube Music khi bạn ngừng gõ (thường dùng lại danh sách đã có, nên ít
+  khi phải hỏi YouTube).
 - Lời bài hát, bản dịch, phụ đề và MV tìm được lưu trên máy tối đa 30 ngày (kết quả tìm kiếm: 15 phút), nên nghe lại
   một bài thì không phải hỏi mạng nữa. Nếu một dịch vụ báo Wallplayer hỏi quá nhiều, Wallplayer để yên dịch vụ đó vài
   phút và dùng nguồn khác trong lúc chờ.

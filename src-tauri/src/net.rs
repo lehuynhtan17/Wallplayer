@@ -1248,6 +1248,107 @@ pub async fn ytm_rich(q: &str) -> Result<Rich, String> {
     Ok(out)
 }
 
+/// Lowercase, without accents ("Sơn Tùng" → "son tung"), single spaces: to compare what is typed.
+pub fn fold(s: &str) -> String {
+    const GROUPS: [(&str, char); 14] = [
+        ("àáảãạăằắẳẵặâầấẩẫậäåā", 'a'),
+        ("èéẻẽẹêềếểễệëē", 'e'),
+        ("ìíỉĩịîïī", 'i'),
+        ("òóỏõọôồốổỗộơờớởỡợöøō", 'o'),
+        ("ùúủũụưừứửữựûüū", 'u'),
+        ("ỳýỷỹỵÿ", 'y'),
+        ("đ", 'd'),
+        ("ñ", 'n'),
+        ("ç", 'c'),
+        ("ß", 's'),
+        ("œ", 'o'),
+        ("æ", 'a'),
+        ("ł", 'l'),
+        ("š", 's'),
+    ];
+    let mut out = String::with_capacity(s.len());
+    let mut space = true;
+    for ch in s.to_lowercase().chars() {
+        let c = GROUPS.iter().find(|(g, _)| g.contains(ch)).map(|(_, b)| *b).unwrap_or(ch);
+        if c.is_whitespace() {
+            if !space {
+                out.push(' ');
+            }
+            space = true;
+        } else {
+            out.push(c);
+            space = false;
+        }
+    }
+    out.trim_end().to_string()
+}
+
+/// Suggestion lists asked this session (folded phrase → list), to serve longer phrases from.
+static SUGGESTED: Mutex<Vec<(String, Instant, Vec<String>)>> = Mutex::new(Vec::new());
+
+/// From the list of a shorter phrase asked in the last day: the suggestions that still fit `n`
+/// (folded), when there are 3 or more.
+fn suggestions_from_shorter(n: &str) -> Option<Vec<String>> {
+    let g = SUGGESTED.lock().unwrap_or_else(|e| e.into_inner());
+    let (_, _, list) = g
+        .iter()
+        .filter(|(p, at, _)| n.starts_with(p.as_str()) && p.len() < n.len() && at.elapsed() < crate::netcache::DAY)
+        .max_by_key(|(p, _, _)| p.len())?;
+    let word = format!(" {n}");
+    let fit: Vec<String> = list
+        .iter()
+        .filter(|t| {
+            let f = fold(t);
+            f != n && (f.starts_with(n) || f.contains(&word))
+        })
+        .cloned()
+        .collect();
+    (fit.len() >= 3).then_some(fit)
+}
+
+fn keep_suggested(n: &str, list: &[String]) {
+    let mut g = SUGGESTED.lock().unwrap_or_else(|e| e.into_inner());
+    g.retain(|(p, at, _)| p != n && at.elapsed() < crate::netcache::DAY);
+    if g.len() >= 200 {
+        g.remove(0);
+    }
+    g.push((n.to_string(), Instant::now(), list.to_vec()));
+}
+
+/// What YouTube Music suggests while typing, asking it as little as possible: a phrase asked in the
+/// last day is not asked again, and a longer phrase reuses the list of a shorter one while that
+/// still gives 3 suggestions or more. Otherwise one request (through the bridge).
+pub async fn ytm_typing_suggestions(q: &str) -> Result<Vec<String>, String> {
+    let n = fold(q);
+    if n.chars().count() < 2 {
+        return Ok(vec![]);
+    }
+    let key = format!("suggest|{n}");
+    if let Some(list) = crate::netcache::peek::<Vec<String>>(&key, crate::netcache::DAY) {
+        keep_suggested(&n, &list);
+        return Ok(list);
+    }
+    if let Some(list) = suggestions_from_shorter(&n) {
+        return Ok(list);
+    }
+    let v = ytm_post("music/get_search_suggestions", json!({"context": ytm_ctx(), "input": q})).await?;
+    let mut runs = Vec::new();
+    walk(&v, "searchSuggestionRenderer", &mut runs);
+    let mut list: Vec<String> = Vec::new();
+    for r in runs {
+        let t = r.get("suggestion").map(runs_text).unwrap_or_default().trim().to_string();
+        if !t.is_empty() && fold(&t) != n && !list.iter().any(|x| fold(x) == fold(&t)) {
+            list.push(t);
+        }
+    }
+    list.truncate(8);
+    if !list.is_empty() {
+        crate::netcache::save(&key, &list);
+    }
+    keep_suggested(&n, &list);
+    Ok(list)
+}
+
 /// Albums and playlists from the shelves of an unfiltered YouTube Music search
 /// ("Albums", "Community playlists", "Featured playlists").
 fn ytm_shelf_cols(v: &Value) -> Vec<Collection> {
@@ -2026,6 +2127,26 @@ mod tests {
         // an answer cached before 1.0.26 (no "cols") still reads
         let old: Rich = serde_json::from_str(r#"{"songs":[],"artists":[],"suggestions":[]}"#).unwrap();
         assert!(old.cols.is_empty());
+    }
+
+    #[test]
+    fn typing_suggestions_reuse() {
+        assert_eq!(fold("  Sơn  Tùng M-TP "), "son tung m-tp");
+        assert_eq!(fold("ĐEN Vâu"), "den vau");
+        assert_eq!(fold("Hoàng Dũng"), "hoang dung");
+        let list: Vec<String> = ["sơn tùng mtp", "sơn tùng m-tp nàng thơ", "sơn tùng mtp chúng ta của hiện tại", "son tung remix", "nhạc sơn tùng"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        keep_suggested("son tung", &list);
+        // typing on: the earlier list still fits (no new request)
+        let m = suggestions_from_shorter("son tung m").unwrap();
+        assert_eq!(m.len(), 3);
+        assert!(m.iter().all(|t| fold(t).starts_with("son tung m")));
+        // too few left: ask again
+        assert!(suggestions_from_shorter("son tung re").is_none());
+        // unrelated phrase: nothing to reuse
+        assert!(suggestions_from_shorter("den vau").is_none());
     }
 
     #[test]

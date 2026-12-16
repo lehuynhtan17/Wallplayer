@@ -56,13 +56,14 @@ cap "3. Shift+Command+Space: the skin comes above every app; type to search"
 key 'keystroke space using {shift down, command down}'; sleep 2.5
 wins 3-search
 check "Shift+Command+Space raises the skin above the apps" '[ "$(level 3-search)" = "$(lvl 3-search floating)" ]'
-key 'keystroke "nang tho hoang dung"'; sleep 7
+key 'keystroke "nang tho hoang dung"'; sleep 1; key 'key code 36'; sleep 7   # typing only suggests: Return searches
 shot 3-search
 
 cap "4. Click the first top result: it plays from YouTube Music (real internet)"
 W=${D%x*}; H=${D#*x}
 /tmp/macwins click $(( W * 328 / 1000 )) $(( H * 483 / 1000 )); sleep 15
 shot 4-playing
+check "fresh YouTube visitor on the first start (sign-ins kept)" 'grep -q "\[net\] fresh YouTube visitor" "$OUT/app.log"'
 check "YouTube requests go out from the app's own web engine" 'grep -q "\[bridge\] music.youtube.com ready" "$OUT/app.log" && ! grep -q "unavailable" "$OUT/app.log"'
 check "read YouTube Music's current web client version (no fixed version)" 'grep -q "\[net\] YouTube Music page config: version 1\." "$OUT/app.log"'
 check "YouTube did not ask Wallplayer to slow down" '! grep -q "\[net\] YouTube asked to slow down" "$OUT/app.log"'
