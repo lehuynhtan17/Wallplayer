@@ -284,6 +284,10 @@ lyrics, translation) are used only when you use that feature. Details: PRIVACY.m
 Lyrics, translations, captions and music-video lookups are kept on your PC for up to 30 days (searches for
 15 minutes), so a song played again asks nothing. If a service says Wallplayer asks too often, Wallplayer
 leaves it alone for a few minutes and uses the other sources meanwhile.
+YouTube is asked by Wallplayer's own web engine (the one that plays the videos), from two hidden YouTube pages,
+with your own YouTube cookies: exactly like YouTube Music in a browser. A search asks YouTube once; the full
+list of albums and playlists loads when you open the Playlists tab. If YouTube still asks Wallplayer to slow
+down, wait a few minutes, or sign in to YouTube (Settings → Accounts).
 
 LINUX AND MACOS (PREVIEW)
 These builds have not been tried on a real Linux PC or Mac yet. Each system has its own zip on the

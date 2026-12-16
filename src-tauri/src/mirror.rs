@@ -8,7 +8,7 @@
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
-use crate::accounts::{BROWSER_ARGS, UA as USER_AGENT};
+use crate::accounts::{ua, BROWSER_ARGS};
 use crate::{desktop, AppState};
 
 
@@ -88,7 +88,7 @@ pub fn sync(app: &AppHandle) {
                     .focused(false)
                     .shadow(false)
                     .use_https_scheme(true)
-                    .user_agent(USER_AGENT)
+                    .user_agent(ua())
                     .additional_browser_args(BROWSER_ARGS)
                     .position(m.x as f64, m.y as f64)
                     .build()

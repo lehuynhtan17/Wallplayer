@@ -3048,7 +3048,9 @@ $('#searchBox').addEventListener('mousedown', e => { if (!e.target.closest('butt
 $('#q').addEventListener('focus', showSearch);
 let sTimer = 0;
 $('#q').addEventListener('input', () => { clearTimeout(sTimer); const v = $('#q').value; app.classList.add('searching'); if (v.trim()) $('#rFeed').innerHTML = '';
-  if (!v.trim()){ S.results = []; renderResults(null); return } sTimer = setTimeout(() => doSearch(v), 320) });
+  if (!v.trim()){ S.results = []; renderResults(null); return }
+  // one search when typing stops (0.6 s), from 2 letters: fewer requests to YouTube
+  if ([...v.trim()].length < 2) return; sTimer = setTimeout(() => doSearch(v), 600) });
 async function doSearch(q){
   q = q.trim(); const seq = ++S.searchSeq; if (!q) return;
   if (searchPlatform() === 'tiktok') return;   // TikTok: Enter opens the search as a vertical feed
@@ -3056,6 +3058,7 @@ async function doSearch(q){
   const plat = searchPlatform(); let res = [], meta = {source: plat, needs_login: false}; S.rich = null; S.rtab = 'all'; S.cols = [];
   if (T){
     if (plat === 'ytmusic'){ try { const r = await invoke('search_rich', {query: q}); if (r && r.songs && r.songs.length){ S.rich = r; res = r.songs.map(mapTrack); meta = {source: plat, needs_login: false} } } catch(e){} }
+    S.colsFull = !(S.rich && S.rich.cols && S.rich.cols.length);   // YouTube Music: albums & playlists came with the songs
     if (!res.length){ try { const out = await invoke('search', {platform: plat, query: q}); meta = out; res = (out.tracks || []).map(mapTrack); if (out.error && !res.length) toast(out.error) } catch(e){ toast('Search failed — check your connection') } }
   } else {
     const k = q.toLowerCase(); res = DEMO.filter(t => (t.title + ' ' + t.artist + ' ' + t.album).toLowerCase().includes(k)); if (!res.length) res = DEMO.slice().sort(() => Math.random() - .5).slice(0, 6);
@@ -3064,7 +3067,15 @@ async function doSearch(q){
   }
   if (seq !== S.searchSeq) return; S.results = res; S.resSel = -1; renderResults(res, meta);
   // playlists & albums (every platform) — loaded after the songs so the page shows up fast
+  if (T && !S.colsFull){ S.cols = S.rich.cols.slice(); renderCols(); return }   // the full lists: when the Playlists tab opens
   if (T){ try { const cols = await invoke('search_collections', {platform: plat, query: q}); if (seq !== S.searchSeq) return; S.cols = cols || []; renderCols() } catch(e){} }
+}
+/* Playlists tab of a YouTube Music search: the complete albums & playlists, asked for only now */
+async function loadFullCols(){
+  if (S.colsFull !== false || !T) return; S.colsFull = true;
+  const q = $('#q').value.trim(), seq = S.searchSeq; if (!q) return;
+  try { const cols = await invoke('search_collections', {platform: 'ytmusic', query: q}); if (seq !== S.searchSeq) return;
+    const seen = new Set(S.cols.map(colKey)); S.cols = S.cols.concat((cols || []).filter(c => !seen.has(colKey(c)))); renderCols() } catch(e){}
 }
 const colKey = c => c.source + '|' + c.id;
 const colHTML = (c, i) => `<div class="rc col" data-c="${i}"><div class="ra"><img src="${esc(c.art || '')}" alt="" loading="lazy"><span class="pl">${I.play}</span>${c.source === 'ytmusic' ? `<button class="b sm csave ${S.savedCols.includes(colKey(c)) ? 'on' : ''}" data-save="${i}" title="${S.savedCols.includes(colKey(c)) ? 'Saved in your YouTube Music library' : 'Save to YouTube Music'}">${S.savedCols.includes(colKey(c)) ? I.heartF : I.heart}</button>` : ''}</div><b>${esc(c.kind === 'mix' ? stripMix(c.title) : c.title)}</b><span>${c.kind === 'album' ? 'Album' : c.kind === 'mix' ? mixWord() : 'Playlist'}${c.sub ? ' · ' + esc(c.sub.replace(/^(Album|Playlist|EP|Single)\s*•\s*/i, '')) : ''}</span></div>`;
@@ -3305,7 +3316,7 @@ function renderRich(){
   $('#rSug').innerHTML = r ? (r.suggestions || []).slice(0, 6).map(t => `<button data-s="${esc(t)}">${esc(t)}</button>`).join('') : '';
   renderTabs(); applyTab();
 }
-$('#rTabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); S.rtab = b.dataset.t; renderTabs(); applyTab(); $('#results').scrollTop = 0 });
+$('#rTabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); S.rtab = b.dataset.t; renderTabs(); applyTab(); $('#results').scrollTop = 0; if (S.rtab === 'playlist') loadFullCols() });
 // a singer: play the singer's best songs
 async function openArtist(j, el){
   const e = (S.ents || [])[j]; if (!e) return; if (el) el.classList.add('busy');

@@ -22,7 +22,24 @@ use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindow, Webview
 
 use crate::net::{client, Collection, Track};
 
+/// Used when the engine's version cannot be read (and on Linux/macOS for now).
 pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+/// The Chrome identity of every web view (Google's sign-in refuses embedded web views).
+/// On Windows it carries the real version of the WebView2 engine in use, so what the web views
+/// say they are matches what they are, and it never gets old.
+pub fn ua() -> &'static str {
+    static U: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    U.get_or_init(|| {
+        #[cfg(windows)]
+        if let Some(major) = tauri::webview_version().ok().and_then(|v| v.split('.').next().and_then(|m| m.trim().parse::<u32>().ok())) {
+            if major >= 100 {
+                return format!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36");
+            }
+        }
+        UA.to_string()
+    })
+}
 /// Must be identical for every webview of the app (shared WebView2 environment).
 pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,UserAgentClientHint --autoplay-policy=no-user-gesture-required";
 
@@ -154,7 +171,7 @@ fn browser_window(app: &AppHandle, label: &str, url: &str, title: &str, w: f64, 
         .title(title)
         .inner_size(w, h)
         .center()
-        .user_agent(UA)
+        .user_agent(ua())
         .additional_browser_args(BROWSER_ARGS)
         .build()
         .map_err(|e| e.to_string())?;
@@ -304,7 +321,7 @@ pub async fn spotify_connect(app: AppHandle, client_id: String) -> Result<(), St
         .title("Connect Spotify")
         .inner_size(520.0, 780.0)
         .center()
-        .user_agent(UA)
+        .user_agent(ua())
         .additional_browser_args(BROWSER_ARGS)
         .on_navigation(move |u| {
             if u.as_str().starts_with(SP_REDIRECT) {

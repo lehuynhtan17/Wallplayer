@@ -201,6 +201,7 @@ window.WP_VI = {
   patterns: [
     [/^Search from anywhere: (.+)$/, 'Tìm nhạc từ mọi nơi: $1'], [/^Show \/ hide desktop icons: (.+)$/, 'Hiện / ẩn icon desktop: $1'], [/^Back to (.+)$/, 'Về $1'],
     [/^(.+) asked Wallplayer to slow down — try again a little later$/, '$1 yêu cầu Wallplayer tạm chậm lại — thử lại sau ít phút'],
+    [/^YouTube asked Wallplayer to slow down — wait a few minutes, or sign in to YouTube in Settings → Accounts$/, 'YouTube yêu cầu Wallplayer tạm chậm lại — chờ vài phút, hoặc đăng nhập YouTube trong Cài đặt → Tài khoản'],
     [/^Search (.+)$/, 'Tìm trên $1'],
     [/^Open in (.+)$/, 'Mở trên $1'],
     [/^Up next on (.+)$/, 'Tiếp theo trên $1'],

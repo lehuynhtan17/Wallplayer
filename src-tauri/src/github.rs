@@ -92,7 +92,7 @@ fn page(app: &AppHandle, url: &str) -> Result<(), String> {
         .decorations(false)
         .skip_taskbar(true)
         .focused(false)
-        .user_agent(crate::accounts::UA)
+        .user_agent(crate::accounts::ua())
         .additional_browser_args(crate::accounts::BROWSER_ARGS)
         // a link or pop-up on the page must never open another window or leave GitHub
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)

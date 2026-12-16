@@ -3,6 +3,16 @@
 Each section is the release notes of one version. The release workflow publishes
 the section that matches the version in `src-tauri/Cargo.toml`.
 
+## 1.0.26
+
+### Changed
+- YouTube is now asked by Wallplayer's own web engine, the one that plays the videos: every YouTube request (search, playlists, radio, captions, music-video lookups) is sent from two hidden, almost empty YouTube pages inside Wallplayer, with your own YouTube cookies. YouTube gets exactly what it gets from YouTube Music in a browser, instead of requests from a program that only said it was a browser.
+- A search asks YouTube once instead of five times: albums and playlists come with the songs, the full lists load when you open the Playlists tab, and the typing suggestions are no longer asked for. Wallplayer searches when you stop typing for 0.6 s, from 2 letters.
+- On Windows, Wallplayer's web views now say the real version of the WebView2 engine they run on, instead of Chrome 131 (2024).
+- If YouTube still asks Wallplayer to slow down, the message says to wait a few minutes or to sign in to YouTube (Settings → Accounts), which YouTube trusts more.
+
+Playback is not affected: music and videos still play in YouTube's own player, with or without ads exactly as before.
+
 ## 1.0.25
 
 ### Changed

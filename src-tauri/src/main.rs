@@ -19,6 +19,7 @@ mod media;
 mod mirror;
 mod net;
 mod netcache;
+mod ytbridge;
 #[cfg_attr(not(windows), path = "unix/power.rs")]
 mod power;
 mod settings;
@@ -991,6 +992,11 @@ fn main() {
     update::wait_for_previous();   // started by "Restart to update": let the old one exit first
     desktop::set_app_id();
 
+    // the main window's identity follows the real engine version too (see accounts::ua)
+    let mut context = tauri::generate_context!();
+    for w in context.config_mut().app.windows.iter_mut() {
+        w.user_agent = Some(accounts::ua().to_string());
+    }
     tauri::Builder::default()
         // tells the interface which system it runs on (names, the default shortcut) before it starts
         .plugin(
@@ -1120,6 +1126,9 @@ fn main() {
 
             // answers from the web kept on this computer (lyrics, translations, captions…)
             netcache::init(app.path().app_cache_dir().ok());
+            // YouTube requests go out from Wallplayer's own web engine (see ytbridge.rs)
+            ytbridge::init(&handle);
+            ytbridge::warm();
 
             // settings
             let s = settings::load(&handle);
@@ -1352,7 +1361,7 @@ fn main() {
             update::spawn(handle.clone());
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while running Wallplayer")
         .run(|_app, event| {
             // Wallplayer lives in the tray: it quits only from there (or to update / restart itself),

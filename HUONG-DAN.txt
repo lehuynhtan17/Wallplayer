@@ -235,6 +235,10 @@ QUYỀN RIÊNG TƯ
 - Không có tài khoản, không thống kê, không gửi gì cho tác giả. Chỉ tự kết nối GitHub một lần khi mở để kiểm tra
   bản mới (tắt được). Các dịch vụ khác (YouTube, SoundCloud, Spotify, lời bài hát, dịch) chỉ dùng khi bạn dùng
   tính năng đó. Tắt tìm lời bài hát: Cài đặt → Lời bài hát → "Tìm lời bài hát trên mạng". Chi tiết: PRIVACY.md trên GitHub.
+- Wallplayer hỏi YouTube bằng chính trình duyệt bên trong app (cái phát video), từ hai trang YouTube ẩn, với cookie
+  YouTube của bạn: giống hệt YouTube Music trên trình duyệt. Mỗi lần tìm chỉ hỏi YouTube một lần; danh sách album và
+  playlist đầy đủ tải khi bạn mở tab Playlist. Nếu YouTube vẫn yêu cầu chậm lại: chờ vài phút, hoặc đăng nhập YouTube
+  (Cài đặt → Tài khoản).
 - Lời bài hát, bản dịch, phụ đề và MV tìm được lưu trên máy tối đa 30 ngày (kết quả tìm kiếm: 15 phút), nên nghe lại
   một bài thì không phải hỏi mạng nữa. Nếu một dịch vụ báo Wallplayer hỏi quá nhiều, Wallplayer để yên dịch vụ đó vài
   phút và dùng nguồn khác trong lúc chờ.

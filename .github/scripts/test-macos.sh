@@ -63,6 +63,7 @@ cap "4. Click the first top result: it plays from YouTube Music (real internet)"
 W=${D%x*}; H=${D#*x}
 /tmp/macwins click $(( W * 328 / 1000 )) $(( H * 483 / 1000 )); sleep 15
 shot 4-playing
+check "YouTube requests go out from the app's own web engine" 'grep -q "\[bridge\] music.youtube.com ready" "$OUT/app.log" && ! grep -q "unavailable" "$OUT/app.log"'
 check "read YouTube Music's current web client version (no fixed version)" 'grep -q "\[net\] YouTube Music page config: version 1\." "$OUT/app.log"'
 check "YouTube did not ask Wallplayer to slow down" '! grep -q "\[net\] YouTube asked to slow down" "$OUT/app.log"'
 

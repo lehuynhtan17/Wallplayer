@@ -7,7 +7,7 @@ App Windows (đang port thử sang Linux và macOS) (Tauri v2 + Rust) biến hì
 
 ## Cấu trúc
 - `ui/index.html`: toàn bộ giao diện (1 file HTML/CSS/JS, chạy trong WebView2).
-- `src-tauri/src/`: Rust. `desktop.rs` (WorkerW, đa màn hình, hiện taskbar), `media.rs` (Windows Media), `audio.rs` (loopback + FFT), `net.rs` (search, lyrics, dịch), `accounts.rs` (đăng nhập YouTube/SoundCloud/Spotify), `volume.rs` (âm lượng Windows), `settings.rs`, `main.rs`.
+- `src-tauri/src/`: Rust. `desktop.rs` (WorkerW, đa màn hình, hiện taskbar), `media.rs` (Windows Media), `audio.rs` (loopback + FFT), `net.rs` (search, lyrics, dịch; mọi request YouTube đi qua `ytbridge.rs`: 2 trang ẩn `music.youtube.com/robots.txt` + `www.youtube.com/robots.txt` trong WebView, gửi bằng `fetch()` với cookie thật; chỉ hỏi thẳng từ Rust khi trang ẩn không mở được, có log `[bridge] … unavailable`), `netcache.rs` (lưu câu trả lời trên máy), `accounts.rs` (đăng nhập YouTube/SoundCloud/Spotify), `volume.rs` (âm lượng Windows), `settings.rs`, `main.rs`.
 - `GUIDE.txt`: hướng dẫn người dùng tiếng Anh (bản chính); `HUONG-DAN.txt`: bản tiếng Việt. Giữ cả hai cập nhật khi thêm tính năng.
 - Mọi thứ hiện trên GitHub (README, CHANGELOG/release notes, GUIDE.txt, PRIVACY, CODE_SIGNING) viết bằng tiếng Anh. Giao diện app có tiếng Anh + tiếng Việt (`ui/i18n-vi.js`).
 

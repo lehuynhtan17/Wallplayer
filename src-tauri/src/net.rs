@@ -19,7 +19,7 @@ pub fn client() -> &'static reqwest::Client {
     static C: OnceLock<reqwest::Client> = OnceLock::new();
     C.get_or_init(|| {
         reqwest::Client::builder()
-            .user_agent(crate::accounts::UA)
+            .user_agent(crate::accounts::ua())
             .timeout(Duration::from_secs(12))
             .build()
             .expect("http client")
@@ -116,6 +116,10 @@ fn note(svc: &'static str, slow_down: Option<u64>) {
 }
 
 fn slow_down_msg(svc: &str) -> String {
+    // YouTube is far less wary of a signed-in user: say so to someone who is not
+    if svc == "YouTube" && !yt_signed_in() {
+        return "YouTube asked Wallplayer to slow down — wait a few minutes, or sign in to YouTube in Settings → Accounts".into();
+    }
     format!("{svc} asked Wallplayer to slow down — try again a little later")
 }
 
@@ -219,17 +223,10 @@ fn parse_cfg(html: &str) -> Option<(String, String, String)> {
 async fn read_cfg(music: bool) -> Option<YtCfg> {
     let url = if music { "https://music.youtube.com/" } else { "https://www.youtube.com/" };
     let signed_in = yt_signed_in();
-    let cookie = yt_cookie().unwrap_or_else(|| "CONSENT=YES+1; SOCS=CAI".into());
-    let html = client()
-        .get(url)
-        .header("Accept-Language", "en-US,en;q=0.9")
-        .header("Cookie", cookie)
-        .guarded()
-        .await
-        .ok()?
-        .text()
-        .await
-        .ok()?;
+    let (status, html) = yt_fetch(music, "GET", url, vec![], None).await.ok()?;
+    if !(200..300).contains(&status) {
+        return None;
+    }
     let (version, gl, visitor) = parse_cfg(&html)?;
     eprintln!(
         "[net] {} page config: version {version}, region {}",
@@ -261,9 +258,10 @@ async fn yt_cfg(music: bool) -> (String, String, String) {
     }
 }
 
-/// Puts the current version, region and visitor id into an InnerTube request body and its headers,
-/// the way YouTube's web page sends them.
-async fn yt_client(music: bool, mut req: reqwest::RequestBuilder, body: &mut Value) -> reqwest::RequestBuilder {
+/// An InnerTube request (POST `url` with `body`) the way YouTube's web page sends it: current
+/// client version, region and visitor id in the body and headers, signed with the user's session
+/// when there is one. Answer: (HTTP status, text).
+async fn yt_api(music: bool, url: &str, body: &mut Value) -> Result<(u16, String), String> {
     let (version, gl, visitor) = yt_cfg(music).await;
     if let Some(c) = body.pointer_mut("/context/client").and_then(|c| c.as_object_mut()) {
         c.insert("clientVersion".into(), json!(version));
@@ -274,13 +272,94 @@ async fn yt_client(music: bool, mut req: reqwest::RequestBuilder, body: &mut Val
             c.insert("visitorData".into(), json!(visitor));
         }
     }
-    req = req
-        .header("X-Youtube-Client-Name", if music { "67" } else { "1" })
-        .header("X-Youtube-Client-Version", version);
+    let origin = if music { "https://music.youtube.com" } else { "https://www.youtube.com" };
+    let mut headers = vec![
+        ("Content-Type", "application/json".to_string()),
+        ("X-Youtube-Client-Name", (if music { "67" } else { "1" }).to_string()),
+        ("X-Youtube-Client-Version", version),
+    ];
     if !visitor.is_empty() {
-        req = req.header("X-Goog-Visitor-Id", visitor);
+        headers.push(("X-Goog-Visitor-Id", visitor));
     }
-    req
+    if let Some((_, sapisid)) = YT_AUTH.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        headers.push(("Authorization", sapisid_hash(&sapisid, origin)));
+        headers.push(("X-Goog-AuthUser", "0".to_string()));
+        headers.push(("X-Origin", origin.to_string()));
+    }
+    yt_fetch(music, "POST", url, headers, Some(body.to_string())).await
+}
+
+/// `SAPISIDHASH <time>_<sha1("<time> <SAPISID> <origin>")>`, as YouTube's own pages sign requests.
+fn sapisid_hash(sapisid: &str, origin: &str) -> String {
+    use sha1::{Digest, Sha1};
+    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let hash = Sha1::digest(format!("{ts} {sapisid} {origin}").as_bytes());
+    let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+    format!("SAPISIDHASH {ts}_{hex}")
+}
+
+static BRIDGE_DOWN_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Every request to YouTube: sent from Wallplayer's own web engine (ytbridge.rs), through the
+/// YouTube wait and queue. Only when that page cannot be used does Rust ask YouTube itself.
+/// Answer: (HTTP status, text).
+async fn yt_fetch(music: bool, method: &str, url: &str, headers: Vec<(&str, String)>, body: Option<String>) -> Result<(u16, String), String> {
+    use crate::ytbridge::{self, Req, Site};
+    let svc = "YouTube";
+    if paused(svc).is_some() {
+        FAILURES.fetch_add(1, Ordering::Relaxed);
+        return Err(slow_down_msg(svc));
+    }
+    let site = if music { Site::Music } else { Site::Www };
+    let answer = {
+        let gate = slots(svc);
+        let _slot = gate.acquire().await.map_err(|e| e.to_string())?;
+        if paused(svc).is_some() {
+            FAILURES.fetch_add(1, Ordering::Relaxed);
+            return Err(slow_down_msg(svc));
+        }
+        ytbridge::call(site, &Req { method, url, headers: headers.clone(), body: body.clone() }).await
+    };
+    match answer {
+        Ok(r) => {
+            if let Some(e) = r.error {
+                FAILURES.fetch_add(1, Ordering::Relaxed);
+                return Err(e);
+            }
+            if r.status == 429 || r.redirected {
+                let asked = r.retry.as_deref().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+                FAILURES.fetch_add(1, Ordering::Relaxed);
+                note(svc, Some(asked));
+                return Err(slow_down_msg(svc));
+            }
+            if r.status >= 400 && r.status != 404 {
+                FAILURES.fetch_add(1, Ordering::Relaxed);
+            } else {
+                note(svc, None);
+            }
+            Ok((r.status, r.text))
+        }
+        Err(ytbridge::Down(why)) => {
+            if !BRIDGE_DOWN_SAID.swap(true, Ordering::Relaxed) {
+                eprintln!("[bridge] {} unavailable ({why}): asking YouTube directly", site.host());
+            }
+            let origin = site.origin();
+            let mut req = if method == "POST" { client().post(url) } else { client().get(url) };
+            req = req.header("Origin", origin).header("Referer", format!("{origin}/"));
+            for (k, v) in &headers {
+                req = req.header(*k, v.as_str());
+            }
+            let cookie = yt_cookie().unwrap_or_else(|| "CONSENT=YES+1; SOCS=CAI".into());
+            req = req.header("Cookie", cookie);
+            if let Some(b) = body {
+                req = req.body(b);
+            }
+            let r = req.guarded().await?;
+            let status = r.status().as_u16();
+            let text = r.text().await.map_err(|e| e.to_string())?;
+            Ok((status, text))
+        }
+    }
 }
 
 fn enc(s: &str) -> String {
@@ -345,16 +424,7 @@ pub async fn youtube_search(query: &str) -> Result<Vec<String>, String> {
         "https://www.youtube.com/results?search_query={}&sp=EgIQAQ%3D%3D",
         enc(query)
     );
-    let html = client()
-        .get(url)
-        .header("Accept-Language", "en-US,en;q=0.9")
-        .header("Cookie", "CONSENT=YES+1; SOCS=CAI")
-        .guarded()
-        .await
-        .map_err(|e| e.to_string())?
-        .text()
-        .await
-        .map_err(|e| e.to_string())?;
+    let (_, html) = yt_fetch(false, "GET", &url, vec![], None).await?;
     let re = Regex::new(r#""videoId":"([A-Za-z0-9_-]{11})""#).unwrap();
     let mut out: Vec<String> = Vec::new();
     for c in re.captures_iter(&html) {
@@ -1067,7 +1137,11 @@ pub struct Entity {
 pub struct Rich {
     pub songs: Vec<Track>,
     pub artists: Vec<Entity>,
+    /// no longer asked for (one call less per search); kept for the interface
     pub suggestions: Vec<String>,
+    /// albums and playlists shown in the same answer (the full lists: `ytm_collections`)
+    #[serde(default)]
+    pub cols: Vec<Collection>,
 }
 
 /// The version, region and visitor id are filled in by `ytm_post` (YouTube's current ones).
@@ -1088,30 +1162,10 @@ fn yt_signed_in() -> bool {
 }
 
 async fn ytm_post(path: &str, mut body: Value) -> Result<Value, String> {
-    use sha1::{Digest, Sha1};
     let sep = if path.contains('?') { '&' } else { '?' };
-    let req = client()
-        .post(format!("https://music.youtube.com/youtubei/v1/{path}{sep}prettyPrint=false"))
-        .header("Origin", "https://music.youtube.com")
-        .header("Referer", "https://music.youtube.com/");
-    let mut req = yt_client(true, req, &mut body).await;
-    if let Some((cookie, sapisid)) = YT_AUTH.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-        let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        let hash = Sha1::digest(format!("{ts} {sapisid} https://music.youtube.com").as_bytes());
-        let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
-        req = req
-            .header("Cookie", cookie)
-            .header("Authorization", format!("SAPISIDHASH {ts}_{hex}"))
-            .header("X-Goog-AuthUser", "0")
-            .header("X-Origin", "https://music.youtube.com");
-    }
-    req.json(&body)
-        .guarded()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())
+    let url = format!("https://music.youtube.com/youtubei/v1/{path}{sep}prettyPrint=false");
+    let (_, text) = yt_api(true, &url, &mut body).await?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
 /// Entity (artist / album / playlist) from a list item or the "top result" card.
@@ -1189,20 +1243,63 @@ pub async fn ytm_rich(q: &str) -> Result<Rich, String> {
             out.songs = t;
         }
     }
-    // suggestions while typing (search phrases, artist names…)
-    if let Ok(sv) = ytm_post("music/get_search_suggestions", json!({"context": ytm_ctx(), "input": q})).await {
-        let mut runs = Vec::new();
-        walk(&sv, "searchSuggestionRenderer", &mut runs);
-        for r in runs {
-            let t = r.get("suggestion").map(runs_text).unwrap_or_default();
-            let t = t.trim().to_string();
-            if !t.is_empty() && !t.eq_ignore_ascii_case(q) && !out.suggestions.contains(&t) {
-                out.suggestions.push(t);
+    // albums and playlists already in this answer: no extra search for them
+    out.cols = ytm_shelf_cols(&v);
+    Ok(out)
+}
+
+/// Albums and playlists from the shelves of an unfiltered YouTube Music search
+/// ("Albums", "Community playlists", "Featured playlists").
+fn ytm_shelf_cols(v: &Value) -> Vec<Collection> {
+    let mut shelves = Vec::new();
+    walk(v, "musicShelfRenderer", &mut shelves);
+    let mut out: Vec<Collection> = Vec::new();
+    for sh in shelves {
+        let title = sh.get("title").map(runs_text).unwrap_or_default().to_lowercase();
+        let kind = if title.contains("album") {
+            "album"
+        } else if title.contains("playlist") {
+            "playlist"
+        } else {
+            continue;
+        };
+        let mut items = Vec::new();
+        walk(sh, "musicResponsiveListItemRenderer", &mut items);
+        for it in items {
+            if let Some(c) = ytm_col_item(it, kind) {
+                if !out.iter().any(|o| o.id == c.id) {
+                    out.push(c);
+                }
             }
         }
-        out.suggestions.truncate(8);
     }
-    Ok(out)
+    out
+}
+
+/// One album or playlist row of a YouTube Music search.
+fn ytm_col_item(it: &Value, kind: &str) -> Option<Collection> {
+    // the play button carries the list to play (albums: OLAK5uy_…, playlists: PL…/RDCLAK…)
+    let pid = first_str(it, "playlistId")?;
+    let cols = it.get("flexColumns").and_then(|c| c.as_array());
+    let col = |i: usize| {
+        cols.and_then(|c| c.get(i))
+            .and_then(|c| c.get("musicResponsiveListItemFlexColumnRenderer"))
+            .and_then(|c| c.get("text"))
+            .map(runs_text)
+            .unwrap_or_default()
+    };
+    let title = col(0);
+    if title.is_empty() {
+        return None;
+    }
+    Some(Collection {
+        id: pid.to_string(),
+        kind: kind.into(),
+        title,
+        sub: col(1),
+        art: big_thumb(&last_thumb(it)),
+        source: "ytmusic".into(),
+    })
 }
 
 /// The songs of a singer (artist page + the singer's other songs). Playlists / albums go through `ytm_playlist`.
@@ -1295,31 +1392,10 @@ pub async fn ytm_collections(q: &str) -> Result<Vec<Collection>, String> {
         let mut items = Vec::new();
         walk(&v, "musicResponsiveListItemRenderer", &mut items);
         for it in items.into_iter().take(if kind == "album" { 8 } else { 6 }) {
-            // the play button carries the list to play (albums: OLAK5uy_…, playlists: PL…/RDCLAK…)
-            let Some(pid) = first_str(it, "playlistId") else { continue };
-            if out.iter().any(|c| c.id == pid) {
-                continue;
+            let Some(c) = ytm_col_item(it, kind) else { continue };
+            if !out.iter().any(|o| o.id == c.id) {
+                out.push(c);
             }
-            let cols = it.get("flexColumns").and_then(|c| c.as_array());
-            let col = |i: usize| {
-                cols.and_then(|c| c.get(i))
-                    .and_then(|c| c.get("musicResponsiveListItemFlexColumnRenderer"))
-                    .and_then(|c| c.get("text"))
-                    .map(runs_text)
-                    .unwrap_or_default()
-            };
-            let title = col(0);
-            if title.is_empty() {
-                continue;
-            }
-            out.push(Collection {
-                id: pid.to_string(),
-                kind: kind.into(),
-                title,
-                sub: col(1),
-                art: big_thumb(&last_thumb(it)),
-                source: "ytmusic".into(),
-            });
         }
     }
     Ok(out)
@@ -1500,27 +1576,12 @@ fn yt_ctx(hl: &str) -> Value {
 
 /// www.youtube.com InnerTube request, signed in with the user's YouTube session when there is one.
 async fn yt_post(path: &str, mut body: Value) -> Result<Value, String> {
-    use sha1::{Digest, Sha1};
-    let req = client()
-        .post(format!("https://www.youtube.com/youtubei/v1/{path}?prettyPrint=false"))
-        .header("Origin", "https://www.youtube.com")
-        .header("Referer", "https://www.youtube.com/");
-    let mut req = yt_client(false, req, &mut body).await;
-    if let Some((cookie, sapisid)) = YT_AUTH.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-        let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        let hash = Sha1::digest(format!("{ts} {sapisid} https://www.youtube.com").as_bytes());
-        let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
-        req = req
-            .header("Cookie", cookie)
-            .header("Authorization", format!("SAPISIDHASH {ts}_{hex}"))
-            .header("X-Goog-AuthUser", "0")
-            .header("X-Origin", "https://www.youtube.com");
+    let url = format!("https://www.youtube.com/youtubei/v1/{path}?prettyPrint=false");
+    let (status, text) = yt_api(false, &url, &mut body).await?;
+    if !(200..300).contains(&status) {
+        return Err(format!("YouTube answered {status}"));
     }
-    let resp = req.json(&body).guarded().await.map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Err(format!("YouTube answered {}", resp.status().as_u16()));
-    }
-    resp.json().await.map_err(|e| e.to_string())
+    serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
 /// One playlist card (lockupViewModel) of the home page; videos and other cards give None.
@@ -1942,6 +2003,29 @@ mod tests {
         assert!(paused("LRCLIB").unwrap() > 800);
         note("LRCLIB", None);
         assert!(paused("LRCLIB").is_none());
+    }
+
+    #[test]
+    fn albums_and_playlists_from_one_search() {
+        let item = |title: &str, pid: &str| json!({"musicResponsiveListItemRenderer": {
+            "flexColumns": [
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": title}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Album • Sơn Tùng M-TP"}]}}}
+            ],
+            "overlay": {"musicItemThumbnailOverlayRenderer": {"content": {"musicPlayButtonRenderer": {"playNavigationEndpoint": {"watchPlaylistEndpoint": {"playlistId": pid}}}}}}
+        }});
+        let v = json!({"contents": [
+            {"musicShelfRenderer": {"title": {"runs": [{"text": "Songs"}]}, "contents": [item("Chúng Ta Của Hiện Tại", "x")]}},
+            {"musicShelfRenderer": {"title": {"runs": [{"text": "Albums"}]}, "contents": [item("m-tp M-TP", "OLAK5uy_a"), item("Sky Tour", "OLAK5uy_b")]}},
+            {"musicShelfRenderer": {"title": {"runs": [{"text": "Community playlists"}]}, "contents": [item("Sơn Tùng hits", "PLc"), item("m-tp M-TP", "OLAK5uy_a")]}}
+        ]});
+        let cols = ytm_shelf_cols(&v);
+        let got: Vec<(&str, &str)> = cols.iter().map(|c| (c.kind.as_str(), c.id.as_str())).collect();
+        assert_eq!(got, vec![("album", "OLAK5uy_a"), ("album", "OLAK5uy_b"), ("playlist", "PLc")]);
+        assert_eq!(cols[0].title, "m-tp M-TP");
+        // an answer cached before 1.0.26 (no "cols") still reads
+        let old: Rich = serde_json::from_str(r#"{"songs":[],"artists":[],"suggestions":[]}"#).unwrap();
+        assert!(old.cols.is_empty());
     }
 
     #[test]
