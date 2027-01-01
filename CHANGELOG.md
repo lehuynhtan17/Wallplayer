@@ -3,6 +3,19 @@
 Each section is the release notes of one version. The release workflow publishes
 the section that matches the version in `src-tauri/Cargo.toml`.
 
+## 1.0.28
+
+### New
+- Chosen desktop icons (Windows): Settings → General → Icon choice → "Chosen icons". Tick the icons to keep; "Hide desktop icons" then hides only the others.
+- A grid button on the player bar shows / hides the desktop icons (Windows and macOS).
+- Like on a YouTube song also likes it on your YouTube Music account when you are signed in, and removing the like removes it there. Not signed in, likes stay on your computer as before.
+
+### Changed
+- With the desktop icons shown, the player bar, the search and open menus still take the mouse (Windows). Everywhere else the icons do.
+
+### Fixed
+- The mouse wheel scrolls the search panel over the rows of covers too. Drag a row to move it sideways.
+
 ## 1.0.27
 
 ### New

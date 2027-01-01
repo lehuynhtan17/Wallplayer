@@ -596,6 +596,10 @@ img{display:block}
 #appPop .sl b{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #appPop .sl small{font-size:.98rem;font-weight:400;color:var(--txt3);line-height:1.4}
 #appPop .sr .chips{padding:0}
+#appPop .icl{display:flex;flex-direction:column;gap:.3rem;max-height:16rem;overflow-y:auto}
+.icl .chip{flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.icl .chip::before{content:"✓";display:inline-block;width:1.6rem;visibility:hidden}
+.icl .chip.on::before{visibility:visible}
 #appPop .sr input[type=range]{width:18rem;accent-color:rgb(var(--accent))}
 #appPop .sr .sw{padding:0}
 #appPop .sr .bgq{padding:0}
@@ -928,6 +932,7 @@ button.tta:hover b{text-decoration:underline;text-underline-offset:.25rem}
       <button class="b sm" id="eyeBtn" title="Cover flow"></button>
       <button class="b sm" id="listBtn" title="Playlist"></button>
       <button class="b sm" id="dimBtn" title="Dim wallpaper"></button>
+      <button class="b sm" id="iconsBtn" title="Show / hide desktop icons" style="display:none"></button>
       <button class="b sm" id="volBtn" title="Volume (scroll)"></button>
       <button class="b sm" id="moreBtn" title="Settings"></button>
     </div>
@@ -995,7 +1000,7 @@ const I18N = (() => {
   let saved = null; try { saved = (JSON.parse(localStorage.getItem('wp.look') || '{}') || {}).lang } catch(e){}
   const lang = saved || (/^vi\b/i.test(navigator.language || '') ? 'vi' : 'en');
   const V = window.WP_VI || {dict: {}, patterns: []};
-  const NOTR = '#qlist .qm,#flow,#tpTitle,.tpH,.tpB,.tpv,#lyrics2,#npTitle,#npSub,#rTop,#rSongs,#rEnt,#rCols,#rSug,#rFeed .rrow,#clock,.upNotes,#lyrList .lv,#mvPick .tip,.bgv,#flowLabel,svg,script,style,textarea,.selftest';
+  const NOTR = '#qlist .qm,#flow,#tpTitle,.tpH,.tpB,.tpv,#lyrics2,#npTitle,#npSub,#rTop,#rSongs,#rEnt,#rCols,#rSug,#rFeed .rrow,#clock,.upNotes,#lyrList .lv,#mvPick .tip,.bgv,#flowLabel,svg,script,style,textarea,.selftest,.icn';
   const tr0 = t => {
     if (lang !== 'vi' || !t) return t; const k = t.trim(); if (!k) return t;
     const v = V.dict[k]; if (v != null) return t.replace(k, v);
@@ -1061,6 +1066,7 @@ const I = {
   more:'<svg class="ico f" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>',
   lyrics:'<svg class="ico" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4h0A2.5 2.5 0 0 1 4 13.5z"/><path d="M8.5 8.5h7M8.5 11.5h4.5"/></svg>',
   bars:'<svg class="ico" viewBox="0 0 24 24"><path d="M6 17V9M10 17V5M14 17v-6M18 17V8"/><path d="M4 20.5h16" opacity=".5"/></svg>',
+  grid:'<svg class="ico" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.4"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.4"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.4"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.4"/></svg>',
   moon:'<svg class="ico" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>',
   vol:'<svg class="ico" viewBox="0 0 24 24"><path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z" fill="currentColor"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.3 6.3a8 8 0 0 1 0 11.4"/></svg>',
   mute:'<svg class="ico" viewBox="0 0 24 24"><path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z" fill="currentColor"/><path d="m16 9.5 5 5M21 9.5l-5 5"/></svg>',
@@ -1628,7 +1634,7 @@ const SET_TABS = [
   null,
   ['perf', 'Performance', '#ffd23d|#e8a90c', 'power battery saver energy pin tiết kiệm năng lượng startup priority khởi động ưu tiên'],
   ['acc', 'Accounts', '#5aa8ff|#2a6fdc', 'youtube soundcloud spotify sign in đăng nhập tài khoản'],
-  ['general', 'General', '#a3a3aa|#6e6e76', 'language english vietnamese updates shortcut quit privacy desktop icons ngôn ngữ tiếng việt cập nhật phím tắt thoát github star support rating đánh sao ủng hộ']
+  ['general', 'General', '#a3a3aa|#6e6e76', 'language english vietnamese updates shortcut quit privacy desktop icons all chosen chọn tất cả ngôn ngữ tiếng việt cập nhật phím tắt thoát github star support rating đánh sao ủng hộ']
 ];
 const SET = {q: ''};
 const ISL_MODES = [['auto', 'Automatic'], ['button', 'Only when collapsed'], ['off', 'Off']];
@@ -1644,6 +1650,18 @@ function renderAppPop(){
   const row = (label, ctl, note) => `<div class="sr"><span class="sl">${label}${note ? `<small>${note}</small>` : ''}</span>${ctl || ''}</div>`;
   const col = (label, ctl, note) => `<div class="sr col"><span class="sl">${label}${note ? `<small>${note}</small>` : ''}</span>${ctl}</div>`;
   const grp = (title, rows) => `<section class="sg">${title ? `<h4>${title}</h4>` : ''}<div class="sc">${rows}</div></section>`;
+  // Windows: what "Hide desktop icons" hides: every icon, or those not ticked here
+  const iconChoice = () => {
+    const pick = !!S.ui.icons_pick, chip = (on, a, n) => `<button class="chip ${on ? 'on' : ''}" data-sa="${a}" aria-pressed="${on}">${n}</button>`;
+    let list = '';
+    if (pick){
+      if (!S.icons){ loadIcons(); list = '<div class="lnote">Reading the desktop icons…</div>' }
+      else if (!S.icons.names.length) list = '<div class="lnote">No icons found on the desktop</div>';
+      else list = `<div class="icl">${S.icons.names.map((n, i) => { const on = S.icons.shown.includes(n); return `<button class="chip wide ${on ? 'on' : ''}" role="checkbox" aria-checked="${on}" data-sa="icontick" data-i="${i}"><span class="icn">${esc(n)}</span></button>` }).join('')}</div>`;
+      list += '<div class="chips"><button class="chip" data-sa="iconsref">Refresh list</button></div>';
+    }
+    return col('Icon choice', `<div class="chips">${chip(!pick, 'iconsall', 'All icons')}${chip(pick, 'iconspick', 'Chosen icons')}</div>${list}`, pick ? 'Ticked icons stay shown; the rest are hidden' : '');
+  };
   const editBtn = t => `<button class="abtn" data-edit="${t}">Font, colour &amp; glass…</button>`;
   let body = '';
   if (tab === 'play'){
@@ -1700,13 +1718,15 @@ function renderAppPop(){
     body = `<div id="accSlot"></div>`;
   } else {
     body = grp('Language', `<div class="sr"><div class="chips"><button class="chip ${I18N.lang === 'en' ? 'on' : ''}" data-lang="en">English</button><button class="chip ${I18N.lang === 'vi' ? 'on' : ''}" data-lang="vi">Tiếng Việt</button></div></div>`)
-      + (T ? grp('Desktop', row('Start with Windows', tg(!!S.ui.autostart, 'data-sa="autostart"'), 'Opens by itself when you turn on the PC')
-          + (OS !== 'linux' ? row('Hide desktop icons', tg(S.ui.hide_icons !== false, 'data-sa="icons"'), 'On: the player takes the clicks. Off: the icons show and only they take the clicks') : '')) : '')
+      + (T || window.__iconsDemo ? grp('Desktop', row('Start with Windows', tg(!!S.ui.autostart, 'data-sa="autostart"'), 'Opens by itself when you turn on the PC')
+          + (OS !== 'linux' ? row('Hide desktop icons', tg(S.ui.hide_icons !== false, 'data-sa="icons"'), S.ui.icons_pick ? 'On: only the chosen icons show. Off: all icons show' : OS === 'macos' ? 'On: the player takes the clicks. Off: the icons show and only they take the clicks' : 'On: the player takes the clicks. Off: the icons show; the player bar and menus still work') : '')
+          + (OS === 'windows' ? iconChoice() : '')) : '')
       + grp('Shortcuts', row('Search from anywhere', keyRec('search')) + (T && OS !== 'linux' ? row('Show / hide desktop icons', keyRec('icons')) : ''))
       + grp('Updates', row('Check when Wallplayer starts', tg(UP.auto, 'data-t="autoup"')) + `<div class="sr col"><span class="sl"><small id="upNow">${upText()}</small></span><div class="chips" id="upBtns">${upBtns()}</div></div>`)
       + (T ? grp('Support', `<div class="sr col"><span class="sl"><b>Star Wallplayer on GitHub</b><small id="ghNow">${ghText()}</small></span><div class="chips" id="ghBtns">${ghBtns()}</div></div>` + row('Share with friends', `<button class="abtn" data-gh="copy">Copy link</button>`, 'Copies the GitHub link to Wallplayer')) : '')
       + grp('', row('Privacy policy', `<button class="abtn" id="privBtn">Open</button>`) + row('Self-test', `<button class="abtn" id="selfTestBtn">Run (Ctrl+Shift+D)</button>`) + (T ? row('Quit Wallplayer', `<button class="abtn warn" data-sa="quit">Quit</button>`) : ''));
   }
+  const oldList = pop.querySelector('.icl'), listTop = oldList ? oldList.scrollTop : 0;
   const nav = SET_TABS.filter(x => !x || x[0] !== 'island' || ISLAND_ENABLED).map(x => x ? `<button class="sn ${x[0] === tab ? 'on' : ''}" data-tab="${x[0]}" data-kw="${esc(plainText(x[1] + ' ' + x[3] + ' ' + ((window.WP_VI && WP_VI.dict[x[1]]) || '')))}">${setTile(x[0], x[2])}<span>${x[1]}</span></button>` : '<div class="snsep"></div>').join('');
   const title = (SET_TABS.find(x => x && x[0] === tab) || [])[1] || '';
   pop.innerHTML = `<nav class="snav"><div class="stop"><button class="sclose" title="Close"></button></div>
@@ -1715,9 +1735,24 @@ function renderAppPop(){
     <div class="sbody" data-tab="${tab}"><h2>${title}</h2>${body}</div>`;
   filterSettings();
   pop.querySelector('.sbody').scrollTop = keep;
+  if (listTop && pop.querySelector('.icl')) pop.querySelector('.icl').scrollTop = listTop;
   if (tab === 'acc'){ const acc = $('#accMenu'); acc.classList.add('inset'); $('#accSlot').appendChild(acc); renderAccounts(); refreshAccounts() }
   if (tab === 'wall' || tab === 'amb') setTimeout(loadMonitors, 0);
   if ($('#ghBtns')) ghRefresh();
+}
+async function loadIcons(){
+  if (loadIcons.busy) return; loadIcons.busy = true;
+  try { S.icons = T ? await invoke('desktop_icons') : window.__iconsDemo(); if ($('#appPop').classList.contains('open')) renderAppPop() }
+  catch(err){ toast(String(err)) }
+  loadIcons.busy = false;
+}
+// tick = the icon stays shown; saved at once. Names no longer on the desktop stay in the stored list.
+async function tickIcon(i){
+  const list = S.icons; if (!list) return;
+  const n = list.names[i], was = list.shown;
+  const paint = () => document.querySelectorAll('#appPop .icl .chip').forEach(b => { const on = list.shown.includes(list.names[+b.dataset.i]); b.classList.toggle('on', on); b.setAttribute('aria-checked', on) });
+  list.shown = was.includes(n) ? was.filter(x => x !== n) : [...was, n]; paint();
+  try { S.ui = await invoke('set_icons_pick', {pick: true, shown: list.shown}) } catch(err){ list.shown = was; paint(); toast(String(err)) }
 }
 // lower case, no accents: "loi" finds "Lời bài hát"
 const plainText = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
@@ -1730,6 +1765,7 @@ function filterSettings(){
 function openAppPop(tab){
   const m = $('#appPop');
   if (tab) S.setTab = tab; else if (m.classList.contains('open')){ m.classList.remove('open'); return }
+  S.icons = null;   // read the desktop again each time the panel opens
   closeMenus(m); app.classList.remove('searching'); renderAppPop(); m.classList.add('open');
 }
 
@@ -3002,6 +3038,7 @@ let dragMoved = 0;
 function dragScroll(el){
   el.addEventListener('wheel', e => {
     if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;   // sideways trackpad swipe already works
+    const box = el.closest('#results'); if (box && box.scrollHeight > box.clientHeight) return;   // search panel: the wheel scrolls the panel (drag a row to move it sideways)
     e.preventDefault(); el.scrollLeft += e.deltaY }, {passive: false});
   el.addEventListener('dragstart', e => e.preventDefault());
   el.addEventListener('pointerdown', e => {
@@ -3528,7 +3565,7 @@ async function openLyricsPanel(){
   }
 }
 // settings: sidebar pages, and the things that used to be in the ··· menu
-async function settingsAct(a){
+async function settingsAct(a, el){
   if (a === 'open'){ if (S.track) openExternal(platformUrl(effectivePlatform(), S.track)); return }
   if (a === 'lyrpanel'){ closeMenus(); openLyricsPanel(); return }
   if (a === 'mv') toggleMV();
@@ -3539,6 +3576,9 @@ async function settingsAct(a){
   else if (a === 'shuf'){ if (S.src === 'system') invoke('media_control', {action: 'shuffle'}).catch(err => toast(String(err))); else { S.shuffle = !S.shuffle; toast(S.shuffle ? 'Shuffle on' : 'Shuffle off') } }
   else if (a === 'autohigh'){ try { S.ui = await invoke('set_autostart_high', {on: !S.ui.autostart_high}); toast(S.ui.autostart_high ? 'Wallplayer opens first when you sign in' : 'Wallplayer opens with the other startup apps') } catch(err){ toast(String(err)) } }
   else if (a === 'icons'){ try { S.ui = await invoke('set_icons_hidden', {on: S.ui.hide_icons === false}); iconsToast(S.ui.hide_icons) } catch(err){ toast(String(err)) } }
+  else if (a === 'iconsall' || a === 'iconspick'){ try { S.ui = await invoke('set_icons_pick', {pick: a === 'iconspick', shown: null}); S.icons = null; renderIconsBtn() } catch(err){ toast(String(err)) } }
+  else if (a === 'iconsref'){ loadIcons(); return }
+  else if (a === 'icontick'){ tickIcon(+el.dataset.i); return }
   else if (a === 'quit'){ invoke('quit_app'); return }
   else if (a === 'dim'){ S.dim = !S.dim; applyToggles() }
   else if (a === 'lymode') setLyricsMode(!app.classList.contains('lyricsmode'));
@@ -3549,7 +3589,7 @@ $('#appPop').addEventListener('click', e => {
   if (e.target.closest('.sclose')){ e.stopPropagation(); closeMenus(); return }
   const nb = e.target.closest('.sn[data-tab]'); if (nb){   // only the list on the left (the panel body carries data-tab too)
   e.stopPropagation(); if (S.binding) stopBinding(); S.setTab = nb.dataset.tab; renderAppPop(); return }
-  const sa = e.target.closest('[data-sa]'); if (sa){ e.stopPropagation(); settingsAct(sa.dataset.sa); return }
+  const sa = e.target.closest('[data-sa]'); if (sa){ e.stopPropagation(); settingsAct(sa.dataset.sa, sa); return }
   const ed = e.target.closest('[data-edit]'); if (ed){ e.stopPropagation(); closeMenus(); openEditor(ed.dataset.edit); return }
   const kb = e.target.closest('[data-bind]'); if (kb){ e.stopPropagation(); S.binding === kb.dataset.bind ? stopBinding() : startBinding(kb.dataset.bind); return }
   const kr = e.target.closest('[data-bindreset]'); if (kr){ e.stopPropagation(); stopBinding(); applyKey(kr.dataset.bindreset, KEYS[kr.dataset.bindreset].def); return }
@@ -3581,6 +3621,7 @@ $('#appPop').addEventListener('keydown', async e => {
     if (e.key === 'Enter'){ const b = filterSettings(); if (b){ S.setTab = b.dataset.tab; renderAppPop() } }
     else if (e.key === 'Escape'){ if (SET.q){ SET.q = ''; e.target.value = ''; filterSettings() } else closeMenus() }
     return }
+  if (e.key === ' ' && e.target.closest('[role=checkbox]')){ e.stopPropagation(); return }   // Space ticks, not play / pause
   if (e.target.id !== 'bgQ' || e.key !== 'Enter') return;
   const q = e.target.value.trim(); if (!q) return; BGQ.q = q;
   if (!T){ toast('Search works in the Windows app'); return }
@@ -3618,9 +3659,9 @@ function deskMouse(m){
     vmFire('pointermove', VM.down || el || document.body, x, y); vmFire('mousemove', VM.down || el || document.body, x, y); return }
   if (k === 'wheel'){ const el = document.elementFromPoint(x, y); if (!el) return;
     if (vmFire('wheel', el, x, y, {deltaY: -m.d, deltaMode: 0})){   // not handled by the page: scroll the nearest scrollable box ourselves
-      for (let n = el; n && n !== document.body; n = n.parentElement){ const cs = getComputedStyle(n);
-        if (/(auto|scroll)/.test(cs.overflowY) && n.scrollHeight > n.clientHeight){ n.scrollTop -= m.d; break }
-        if (/(auto|scroll)/.test(cs.overflowX) && n.scrollWidth > n.clientWidth){ n.scrollLeft -= m.d; break } } }
+      const up = vmPath(el), can = (n, ax, s, c) => /(auto|scroll)/.test(getComputedStyle(n)[ax]) && n[s] > n[c];
+      const v = up.find(n => can(n, 'overflowY', 'scrollHeight', 'clientHeight')), h = !v && up.find(n => can(n, 'overflowX', 'scrollWidth', 'clientWidth'));
+      if (v) v.scrollTop -= m.d; else if (h) h.scrollLeft -= m.d }
     return }
   if (k === 'down'){
     const el = vmHover(x, y); VM.down = el; if (!el) return;
@@ -3859,7 +3900,18 @@ $('#qRefresh').innerHTML = I.refresh; $('#qSave').innerHTML = I.addQ; $('#qHist'
 $('#playBtn').onclick = togglePlay; $('#nextBtn').onclick = next; $('#prevBtn').onclick = prev;
 $('#repBtn').onclick = () => { S.repeat = {off: 'all', all: 'one', one: 'off'}[S.repeat]; applyToggles();
   toast({off: 'Repeat off', all: 'Repeat all', one: 'Looping this song'}[S.repeat]) };
-$('#likeBtn').onclick = () => { if (!S.track) return; const k = S.track.title + '|' + S.track.artist; S.liked.has(k) ? S.liked.delete(k) : S.liked.add(k); store.set('liked', [...S.liked]); renderLike() };
+$('#likeBtn').onclick = () => {
+  if (!S.track) return; const t = S.track, k = t.title + '|' + t.artist, was = S.liked.has(k);
+  was ? S.liked.delete(k) : S.liked.add(k); store.set('liked', [...S.liked]); renderLike();
+  // YouTube Music songs: also like / un-like on the signed-in account, so the phone sees it
+  if (T && t.play && (t.source === 'ytmusic' || t.source === 'youtube')){
+    invoke('rate_song', {id: t.play, like: !was}).then(() => toast(was ? 'Removed from Liked songs' : 'Added to YouTube Music Liked songs')).catch(e => {
+      if (String(e) === 'not_signed_in') return;   // no account: the like stays on this computer, as before
+      was ? S.liked.add(k) : S.liked.delete(k); store.set('liked', [...S.liked]); if (S.track === t) renderLike();
+      toast("Couldn't sync the like to YouTube");
+    });
+  }
+};
 $('#lyrBtn').onclick = e => { e.stopPropagation(); openLyricsPanel() };
 // the edge light on this window's display (each display can be switched off)
 const ambHere = () => S.ambOn && !(S.look.ambOff || {})[PW.monitor || ''];
@@ -3873,6 +3925,26 @@ async function loadMonitors(){
 $('#moreBtn').onclick = e => { e.stopPropagation(); openAppPop() };
 $('#listBtn').onclick = () => { S.qOff = !S.qOff; applyToggles() };
 $('#dimBtn').onclick = () => { S.dim = !S.dim; applyToggles() };
+/* desktop icons shown: the skin is under them, but the player bar, search and open menus still take the mouse.
+   Tell Windows where they are (window pixels); it sends only clicks there to the page. */
+let zoneKey = '';
+function pushZones(){
+  if (!T || MIRROR || OS !== 'windows') return;
+  let z = [];
+  if (S.ui.hide_icons === false || S.ui.icons_pick){   // "Chosen icons": some icons always take the mouse
+    const d = window.devicePixelRatio || 1;
+    for (const e of document.querySelectorAll('#bar, .menu.open, #app:not(.hide-search) #searchBox, #app.searching #results')){
+      const r = e.getBoundingClientRect(); if (r.width < 2 || r.height < 2 || getComputedStyle(e).visibility === 'hidden') continue;
+      z.push([Math.round(r.left * d), Math.round(r.top * d), Math.round(r.width * d), Math.round(r.height * d)]);
+    }
+  }
+  const k = JSON.stringify(z); if (k === zoneKey) return; zoneKey = k;
+  invoke('set_click_zones', {zones: z}).catch(() => {});
+}
+setInterval(pushZones, 250);
+/* toolbar button: show / hide the Windows desktop icons (same switch as Settings → Hide desktop icons) */
+function renderIconsBtn(){ const b = $('#iconsBtn'); b.innerHTML = I.grid; b.style.display = T && OS !== 'linux' ? '' : 'none'; const shown = S.ui.hide_icons === false; b.classList.toggle('on', shown); b.title = S.ui.icons_pick ? (shown ? 'Show only the chosen icons' : 'Show all desktop icons') : (shown ? 'Hide desktop icons' : 'Show desktop icons') }
+$('#iconsBtn').onclick = async () => { try { S.ui = await invoke('set_icons_hidden', {on: S.ui.hide_icons === false}); iconsToast(S.ui.hide_icons) } catch(err){ toast(String(err)) } };
 $('#mvBtn').onclick = toggleMV;
 const setVol = () => { YTA.vol(); SCW.vol(); LOC.vol(); if (S.src === 'tt') TT.vol(); applyToggles() };
 const sysVol = () => !!T && S.src === 'system';
@@ -4039,7 +4111,7 @@ const KEYS = {
 };
 const keyRec = k => `<span class="keys keybind"><button class="kbtn ${S.binding === k ? 'rec' : ''}" data-bind="${k}">${S.binding === k ? (KEYS[k].mouse ? 'Press a key or mouse button…' : 'Press a key…') : keyLabel(KEYS[k].get())}</button>`
   + `<button class="chip" data-bindreset="${k}" title="Back to ${esc(keyLabel(KEYS[k].def))}">Reset</button></span>`;
-const iconsToast = hidden => toast(hidden ? 'Desktop icons hidden · the player takes the clicks' : 'Desktop icons shown · only the icons take the clicks');
+const iconsToast = hidden => { S.ui.hide_icons = hidden; renderIconsBtn(); toast(S.ui.icons_pick ? (hidden ? 'Only the chosen desktop icons show' : 'All desktop icons show') : hidden ? 'Desktop icons hidden · the player takes the clicks' : OS === 'macos' ? 'Desktop icons shown · only the icons take the clicks' : `Desktop icons shown · the player bar and menus still work (${keyLabel(S.iconsKey)} hides the icons)`) };
 const keyLabel = k => (k || '').replace(/Mouse:Middle/, 'Middle click').replace(/Mouse:X1/, 'Mouse back button').replace(/Mouse:X2/, 'Mouse forward button').replace(/\+/g, ' + ').replace(/Super/, OS === 'macos' ? '⌘' : OS === 'linux' ? 'Super' : 'Win').replace(/\bKey([A-Z])\b/, '$1').replace(/\bDigit(\d)\b/, '$1')
   .replace(OS === 'macos' ? /\b(Ctrl|Alt|Shift)\b/g : /(?!)/, m => ({Ctrl: '⌃', Alt: '⌥', Shift: '⇧'})[m] || m);
 async function applyKey(k, spec){
@@ -4309,13 +4381,14 @@ async function boot(){
     invoke('get_icons_key').then(k => { S.iconsKey = k; if ($('#appPop').classList.contains('open')) renderAppPop() }).catch(() => {});
     listen('desk-mouse', e => deskMouse(e.payload));
     listen('peek-ended', () => app.classList.remove('searching'));
-    listen('mode-changed', e => { S.ui = e.payload });
+    listen('mode-changed', e => { S.ui = e.payload; renderIconsBtn() });
     listen('accounts-changed', async () => { await refreshAccounts(); ghAfterSignIn() });
     listen('monitor-changed', () => loadMonitors());
     listen('toast', e => toast(e.payload));
     listen('mirror-hello', () => mirrorSync(true));
     listen('mirror-cmd', e => onMirrorCmd(e.payload));
     try { S.ui = await invoke('get_state') } catch(e){}
+    renderIconsBtn();
     refreshAccounts();
     S.qKind = 'history'; setTrack(null); setAccent(null); setWallArt(null);
   } else {

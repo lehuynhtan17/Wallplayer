@@ -13,11 +13,14 @@ use std::sync::Mutex;
 use serde::Serialize;
 
 use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{BOOL, COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, TRUE, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, BOOL, COLORREF, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, TRUE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, ScreenToClient, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
-    MONITOR_DEFAULTTONEAREST,
+    CombineRgn, CreateRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, ScreenToClient,
+    SetWindowRgn, HDC, HMONITOR, HRGN, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST, RGN_DIFF,
 };
+use windows::Win32::System::Diagnostics::Debug::{ReadProcessMemory, WriteProcessMemory};
+use windows::Win32::System::Memory::{VirtualAllocEx, VirtualFreeEx, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE};
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_VM_OPERATION, PROCESS_VM_READ, PROCESS_VM_WRITE};
 use windows::Win32::UI::Shell::{
     DefSubclassProc, SHAppBarMessage, SetCurrentProcessExplicitAppUserModelID, SetWindowSubclass, ShellExecuteW,
     ABM_GETSTATE, APPBARDATA,
@@ -86,26 +89,161 @@ unsafe fn find_icons() -> Option<HWND> {
     if lv.is_invalid() { None } else { Some(lv) }
 }
 
+/// "Chosen icons": the switch leaves the icon list up and cuts the icons not chosen out of it.
+static ICONS_PICK: AtomicBool = AtomicBool::new(false);
+/// Names that stay shown then (None = never chosen: all of them).
+static ICONS_SHOWN: Mutex<Option<Vec<String>>> = Mutex::new(None);
+/// The region we put on the icon list: (list view, its width and height, the rects cut out). Also lets
+/// only one pass run at a time; the mouse hook never takes it.
+type Cut = (isize, i32, i32, Vec<[i32; 4]>);
+static ICONS_CUT: Mutex<Option<Cut>> = Mutex::new(None);
+/// A run that was killed can leave its region behind: the first pass sets or clears it either way.
+static ICONS_HEALED: AtomicBool = AtomicBool::new(false);
+
+/// (display name, rect in the list) of every desktop icon, in list order; None = could not be read.
+/// The list belongs to Explorer, so the answers go through memory allocated inside it. None for the
+/// whole thing = Explorer did not answer.
+unsafe fn read_icons(lv: HWND) -> Option<Vec<(Option<String>, Option<[i32; 4]>)>> {
+    let ask = |msg: u32, wp: usize, lp: isize| -> Option<usize> {
+        let mut res: usize = 0;
+        let sent = SendMessageTimeoutW(lv, msg, WPARAM(wp), LPARAM(lp), SMTO_ABORTIFHUNG, 200, Some(&mut res));
+        (sent.0 != 0).then_some(res)
+    };
+    let count = ask(0x1004, 0, 0)?; // LVM_GETITEMCOUNT
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(lv, Some(&mut pid));
+    let proc: HANDLE = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, false, pid).ok()?;
+    // LVITEMW as the (64-bit) list reads it
+    #[repr(C)]
+    #[derive(Default, Clone, Copy)]
+    struct Item {
+        mask: u32,
+        item: i32,
+        sub: i32,
+        state: u32,
+        state_mask: u32,
+        text: usize,
+        text_max: i32,
+        image: i32,
+        param: isize,
+        indent: i32,
+        group_id: i32,
+        columns: u32,
+        column_list: usize,
+        column_formats: usize,
+        group: i32,
+    }
+    const TEXT_AT: usize = 128; // the name's buffer, after the LVITEMW
+    const TEXT_LEN: usize = 260;
+    let remote = VirtualAllocEx(proc, None, TEXT_AT + TEXT_LEN * 2, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    let mut out: Option<Vec<(Option<String>, Option<[i32; 4]>)>> = None;
+    if !remote.is_null() {
+        out = (0..count)
+            .map(|i| -> Option<(Option<String>, Option<[i32; 4]>)> {
+                let mut name = None;
+                let item = Item { item: i as i32, text: remote as usize + TEXT_AT, text_max: TEXT_LEN as i32, ..Default::default() };
+                if WriteProcessMemory(proc, remote, &item as *const _ as *const _, std::mem::size_of::<Item>(), None).is_ok() {
+                    let n = ask(0x1073, i, remote as isize)?.min(TEXT_LEN - 1); // LVM_GETITEMTEXTW
+                    let mut buf = [0u16; TEXT_LEN];
+                    let from = (remote as usize + TEXT_AT) as *const core::ffi::c_void;
+                    if n > 0 && ReadProcessMemory(proc, from, buf.as_mut_ptr() as *mut _, n * 2, None).is_ok() {
+                        name = Some(String::from_utf16_lossy(&buf[..n]));
+                    }
+                }
+                let mut rect = None;
+                let mut r = RECT::default(); // left = LVIR_BOUNDS (0)
+                let size = std::mem::size_of::<RECT>();
+                if WriteProcessMemory(proc, remote, &r as *const _ as *const _, size, None).is_ok()
+                    && ask(0x100E, i, remote as isize)? != 0 // LVM_GETITEMRECT
+                    && ReadProcessMemory(proc, remote, &mut r as *mut _ as *mut _, size, None).is_ok()
+                {
+                    rect = Some([r.left, r.top, r.right, r.bottom]);
+                }
+                Some((name, rect))
+            })
+            .collect();
+        // no answer in time: Explorer may still write there later, so that page stays allocated
+        if out.is_some() {
+            let _ = VirtualFreeEx(proc, remote, 0, MEM_RELEASE);
+        }
+    }
+    let _ = CloseHandle(proc);
+    out
+}
+
+/// Names of the icons on the desktop.
+pub fn list_icons() -> Vec<String> {
+    unsafe { find_icons().and_then(|lv| read_icons(lv)) }.unwrap_or_default().into_iter().filter_map(|(n, _)| n).collect()
+}
+
 fn apply_icons() {
+    let mut set = ICONS_CUT.lock().unwrap_or_else(|e| e.into_inner());
     unsafe {
-        if let Some(lv) = find_icons() {
-            let want_hidden = ICONS_HIDE.load(Ordering::Relaxed);
-            if IsWindowVisible(lv).as_bool() == want_hidden {
-                let _ = ShowWindow(lv, if want_hidden { SW_HIDE } else { SW_SHOWNA });
+        let Some(lv) = find_icons() else { return };
+        let on = ICONS_HIDE.load(Ordering::Relaxed);
+        let pick = ICONS_PICK.load(Ordering::Relaxed);
+        let want_hidden = on && !pick;
+        if IsWindowVisible(lv).as_bool() == want_hidden {
+            let _ = ShowWindow(lv, if want_hidden { SW_HIDE } else { SW_SHOWNA });
+        }
+
+        let mut next: Option<Cut> = None;
+        if on && pick {
+            let Some(icons) = read_icons(lv) else { return }; // keep what is there
+            let mut w = RECT::default();
+            if GetWindowRect(lv, &mut w).is_err() {
+                return;
             }
+            let shown = ICONS_SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(shown) = shown.as_ref() {
+                let cut: Vec<[i32; 4]> = icons.into_iter().filter_map(|(n, r)| r.filter(|_| n.is_some_and(|n| !shown.contains(&n)))).collect();
+                if !cut.is_empty() {
+                    next = Some((lv.0 as isize, w.right - w.left, w.bottom - w.top, cut));
+                }
+            }
+        }
+        let first = !ICONS_HEALED.swap(true, Ordering::Relaxed);
+        if *set == next && !(first && next.is_none()) {
+            return;
+        }
+        let mut rgn = HRGN(std::ptr::null_mut()); // null = the whole list
+        if let Some((_, width, height, cut)) = &next {
+            rgn = CreateRectRgn(0, 0, *width, *height);
+            for r in cut {
+                let hole = CreateRectRgn(r[0], r[1], r[2], r[3]);
+                CombineRgn(rgn, rgn, hole, RGN_DIFF);
+                let _ = DeleteObject(hole);
+            }
+        }
+        // on success the region is the system's
+        if SetWindowRgn(lv, rgn, TRUE) != 0 {
+            *set = next;
+        } else if !rgn.is_invalid() {
+            let _ = DeleteObject(rgn);
         }
     }
 }
 
-/// The desktop icons are hidden: the player takes the desktop's mouse (shown: only the icons do).
+/// All desktop icons are hidden: the player takes the desktop's mouse (any shown: the icons do, except over the click zones).
+/// Called from the mouse hook: atomics only.
 pub fn icons_hidden() -> bool {
-    ICONS_HIDE.load(Ordering::Relaxed)
+    ICONS_HIDE.load(Ordering::Relaxed) && !ICONS_PICK.load(Ordering::Relaxed)
 }
 
-/// Hide / show every icon on the desktop (files, shortcuts, Recycle Bin).
+/// The "hide desktop icons" switch: every icon (files, shortcuts, Recycle Bin), or those not chosen.
 pub fn set_icons_hidden(hide: bool) {
     ICONS_HIDE.store(hide, Ordering::Relaxed);
-    apply_icons();
+    if hide && ICONS_PICK.load(Ordering::Relaxed) {
+        std::thread::spawn(apply_icons); // asks Explorer icon by icon: not on the caller's (UI) thread
+    } else {
+        apply_icons(); // quitting needs it done before returning
+    }
+}
+
+/// What the switch hides; takes effect with the next `set_icons_hidden`.
+pub fn set_icons_pick(pick: bool, shown: Option<Vec<String>>) {
+    *ICONS_SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = shown;
+    ICONS_PICK.store(pick, Ordering::Relaxed);
 }
 
 /// Raw handle of the skin's own window.
@@ -623,7 +761,9 @@ pub fn spawn_watcher(raw: isize) {
         loop {
             std::thread::sleep(std::time::Duration::from_millis(150));
             tick += 1;
-            if tick % 14 == 0 && ICONS_HIDE.load(Ordering::Relaxed) {
+            // chosen icons: follow moved / new icons within 2 s
+            let every = if ICONS_PICK.load(Ordering::Relaxed) { 7 } else { 14 };
+            if tick % every == 0 && ICONS_HIDE.load(Ordering::Relaxed) {
                 apply_icons();   // explorer restarts / refreshes can bring them back
             }
             if tick % 7 == 0 && MODE.load(Ordering::Relaxed) == Mode::Wallpaper as u8 {
@@ -676,7 +816,7 @@ pub fn screen_colors() -> Option<[[u8; 3]; 2]> {
         return None;
     }
     use windows::Win32::Graphics::Gdi::{
-        CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC,
+        CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, GetDC, GetDIBits, ReleaseDC,
         SelectObject, SetStretchBltMode, StretchBlt, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
         HALFTONE, SRCCOPY,
     };

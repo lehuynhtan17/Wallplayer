@@ -18,7 +18,8 @@ BỐ CỤC
 
 THANH PLAYER (trái → phải)
 Nền tảng · Lùi · Phát/Dừng · Tới · Repeat (Tắt → Lặp danh sách → LẶP 1 BÀI)
-· Bìa + tên bài (thanh tiến trình bên dưới, bấm để tua) · ♡
+· Bìa + tên bài (thanh tiến trình bên dưới, bấm để tua) · ♡ Thích (bài YouTube: nếu đã đăng nhập thì
+  cũng được thích trên tài khoản YouTube Music)
 · 💬 Lyrics & phụ đề · Cover flow (sáng khi đang hiện cover flow; bấm để chuyển sang xem toàn bộ lời)
 · ≡ Playlist · ☾ Làm tối nền
 · 🔊 Âm lượng: rê chuột vào để hiện thanh kéo, bấm để tắt tiếng, lăn chuột để chỉnh.
@@ -270,13 +271,17 @@ CHẾ ĐỘ ĐẶT TRÊN DESKTOP (chuột phải biểu tượng khay)
   Show desktop hay Win + M thì Wallplayer vẫn hiện như hình nền. Khi bấm vào ô search, Wallplayer tạm nổi lên
   để bạn gõ chữ; bấm ra ngoài thì trở lại nền. Phím tắt đơn (Space, H = ẩn giao diện, L, E...) chỉ dùng được
   khi Wallplayer đang nổi lên (Ctrl+Alt+Space).
-- "Ẩn icon desktop" (menu khay và Cài đặt → Chung; bấm Ctrl+Alt+D để đổi nhanh):
+- "Ẩn icon desktop" (menu khay, nút ô lưới trên thanh player và Cài đặt → Chung; bấm Ctrl+Alt+D để đổi nhanh):
   · Bật (mặc định): ẩn toàn bộ icon desktop kể cả Thùng rác, chuột trên desktop dùng cho player: rê, bấm,
     kéo, cuộn.
-  · Tắt: hiện icon và chỉ bấm được icon; player vẫn chạy như hình nền động phía sau (Ctrl+Alt+Space vẫn gọi
-    được player lên).
+  · Tắt: hiện icon và bấm được icon; trên Windows, thanh player, ô tìm kiếm và menu đang mở vẫn bấm được.
+    Phần còn lại chạy như hình nền động phía sau (Ctrl+Alt+Space gọi player ra trước).
   Thoát Wallplayer thì icon hiện lại. (Nếu tắt app bằng Task Manager mà icon vẫn ẩn: mở lại Wallplayer rồi bấm
   Ctrl+Alt+D, hoặc chuột phải desktop > View > Show desktop icons.)
+  · Chọn icon (chỉ Windows): vào Cài đặt → Chung → Chọn kiểu ẩn, bấm "Chọn icon" rồi tick những icon muốn giữ.
+    Bật công tắc thì icon được tick hiện, còn lại ẩn; tắt thì hiện tất cả. Icon mới hoặc vừa đổi tên bị ẩn cho
+    tới khi bạn tick. Icon đã ẩn vẫn có thể được chọn bằng bàn phím hoặc Ctrl+A. Các icon đang hiện nhận chuột
+    như khi hiện tất cả icon.
 - Không còn tuỳ chọn "Behind desktop icons": Wallplayer giờ luôn nằm sau icon.
 - "Start with Windows": tự chạy khi mở máy (cũng bật/tắt được trong Cài đặt → Chung). App đợi desktop sẵn sàng
   rồi mới nằm xuống dưới icon. Nếu chuyển thư mục Wallplayer sang chỗ khác, mở Wallplayer ở chỗ mới một lần là
@@ -315,7 +320,7 @@ Khác với Windows:
   nếu chưa cấp quyền Ghi màn hình.
 - TikTok (Đã follow, Bạn bè, trang cá nhân, tải sẵn video) chạy giống Windows; riêng các trang TikTok ẩn trên
   Linux và macOS vẫn tải hình (Windows bỏ qua hình để dành đường truyền).
-- Không có trên Linux / macOS: "Ưu tiên cao" (High priority, tính năng của Windows).
+- Không có trên Linux / macOS: "Ưu tiên cao" (High priority) và "Chọn icon" (tính năng của Windows).
 
 GIỚI HẠN ĐÃ BIẾT
 - Một số video YouTube chặn nhúng: app tự thử video khác.

@@ -20,6 +20,12 @@ pub struct Settings {
     /// off: the icons show and only they take the mouse. Default on
     #[serde(default = "yes")]
     pub hide_icons: bool,
+    /// what that switch hides: false = all icons; true = every icon not in `icons_shown` (Windows)
+    #[serde(default)]
+    pub icons_pick: bool,
+    /// names of the icons that stay shown then (None = never chosen, Some([]) = none)
+    #[serde(default)]
+    pub icons_shown: Option<Vec<String>>,
     /// shortcut that shows / hides the desktop icons (not on Linux)
     #[serde(default = "default_icons_key")]
     pub icons_key: String,

@@ -113,6 +113,13 @@ pub fn set_icons_hidden(hide: bool) {
     }
 }
 
+/// "Chosen icons" is Windows only: these desktops have no way to hide single icons.
+pub fn set_icons_pick(_pick: bool, _shown: Option<Vec<String>>) {}
+
+pub fn list_icons() -> Vec<String> {
+    Vec::new()
+}
+
 /// macOS: the skin sits under Finder's icons (Wallpaper mode with the icons shown), so the mouse
 /// reaches it only through deskmouse.rs.
 #[allow(dead_code)]

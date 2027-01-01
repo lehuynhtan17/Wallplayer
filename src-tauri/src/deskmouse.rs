@@ -48,6 +48,18 @@ static TX: OnceLock<Mutex<Sender<Ev>>> = OnceLock::new();
 static LAST_MOVE: Mutex<Option<Instant>> = Mutex::new(None);
 static OWN_PID: AtomicIsize = AtomicIsize::new(0);
 
+/// With the desktop icons shown the skin sits under them, but its player bar and open menus (the page
+/// reports their rectangles, in pixels of the skin's window: x, y, w, h) still take the mouse.
+static ZONES: Mutex<Vec<[i32; 4]>> = Mutex::new(Vec::new());
+
+pub fn set_zones(z: Vec<[i32; 4]>) {
+    *ZONES.lock().unwrap_or_else(|e| e.into_inner()) = z;
+}
+
+fn in_zone(x: i32, y: i32) -> bool {
+    ZONES.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|r| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3])
+}
+
 // "Search from anywhere" bound to a mouse button (1 = middle, 2 = X1/back, 3 = X2/forward; 0 = none)
 static BIND_BTN: AtomicU32 = AtomicU32::new(0);
 static BIND_MODS: AtomicU32 = AtomicU32::new(0); // 1 ctrl · 2 alt · 4 shift · 8 win
@@ -188,15 +200,24 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if !desktop::is_wallpaper() {
         return CallNextHookEx(None, code, wp, lp);
     }
-    // desktop icons shown: they alone take the mouse (the player is just the moving wallpaper)
+    // desktop icons shown: the icons take the mouse, except over the player bar / open menus (the zones),
+    // or while a press that began there is still held (a slider drag)
+    let mut zone = false;
     if !desktop::icons_hidden() {
-        let mut r = ROUTE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(h) = r.hover.take() {
-            send_to("leave", 0, 0, 0, &h);
+        let p = ms.pt;
+        let (zx, zy, zw, zh) = desktop::target_rect();
+        let inside = p.x >= zx && p.x < zx + zw && p.y >= zy && p.y < zy + zh && in_zone(p.x - zx, p.y - zy);
+        let holding = ROUTE.lock().unwrap_or_else(|e| e.into_inner()).cap.is_some();
+        if !inside && !holding {
+            let mut r = ROUTE.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(h) = r.hover.take() {
+                send_to("leave", 0, 0, 0, &h);
+            }
+            r.cap = None;
+            drop(r);
+            return CallNextHookEx(None, code, wp, lp);
         }
-        r.cap = None;
-        drop(r);
-        return CallNextHookEx(None, code, wp, lp);
+        zone = true;
     }
     let pt = ms.pt;
     let (mx, my, sw, sh) = desktop::target_rect();
@@ -229,7 +250,7 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
         }
         WM_LBUTTONDOWN => {
-            if let Some((to, x, y)) = at.filter(|_| over_desktop(pt, true)) {
+            if let Some((to, x, y)) = at.filter(|_| over_desktop(pt, !zone)) {
                 r.cap = Some((to.clone(), pt.x - x, pt.y - y));
                 send_to("down", x, y, 0, &to);
                 return LRESULT(1); // the desktop must not start a selection rectangle

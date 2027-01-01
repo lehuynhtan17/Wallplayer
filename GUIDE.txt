@@ -22,7 +22,8 @@ THE SCREEN
 
 THE PLAYER BAR (left to right)
 Platform · Previous · Play / Pause · Next · Repeat (off → whole list → this song)
-· Cover and title (the progress line below it: click to jump) · ♡ Like
+· Cover and title (the progress line below it: click to jump) · ♡ Like (a YouTube song is also liked on your YouTube Music
+  account when you are signed in)
 · 💬 Lyrics & subtitles · Cover flow (lit while the cover flow shows; click for the full-lyrics view)
 · ≡ Playlist · ☾ Dim wallpaper
 · 🔊 Volume: point at it for the slider, click to mute, scroll to change. Songs playing inside Wallplayer
@@ -237,13 +238,17 @@ ON THE DESKTOP (tray icon, right-click)
   Show desktop and Win + M keep it on screen. Clicking the search field brings Wallplayer forward so you
   can type; a click outside sends it back. Single-key shortcuts work only while it is in front
   (Ctrl + Alt + Space).
-- "Hide desktop icons" (tray menu and Settings → General; Ctrl + Alt + D switches it):
+- "Hide desktop icons" (tray menu, the grid button on the player bar and Settings → General; Ctrl + Alt + D switches it):
   · On (the default): every desktop icon, Recycle Bin included, is hidden and the player takes the mouse
     on the desktop: point, click, drag, scroll.
-  · Off: the icons show and only they take the mouse; the player stays a moving wallpaper behind them
-    (Ctrl + Alt + Space still brings it forward).
+  · Off: the icons show and take the mouse, except over the player bar, search and open menus, which still
+    work (Windows). The rest stays a moving wallpaper behind them (Ctrl + Alt + Space brings it forward).
   The icons come back when you quit. (If Wallplayer was ended from Task Manager and the icons are still
   hidden: start Wallplayer and press Ctrl + Alt + D, or right-click the desktop → View → Show desktop icons.)
+  Chosen icons (Windows only): under Settings → General → Icon choice pick "Chosen icons" and tick the
+  icons to keep. With the switch on, the ticked icons show and every other one is hidden; off, all show.
+  New or renamed icons stay hidden until you tick them. Hidden icons can still be selected with the
+  keyboard or Ctrl + A. The icons that show take the mouse, as when all icons show.
 - The old "Behind desktop icons" switch is gone: Wallplayer always sits behind the icons now.
 - "Start with Windows": starts Wallplayer when you sign in (also in Settings → General). It waits for the
   desktop to be ready before going behind the icons. If you move the Wallplayer folder, open Wallplayer once
@@ -308,7 +313,7 @@ What differs from Windows:
   ambient light hears the sound through `parec` or `pw-record`.
 - macOS: Wallplayer sits on the desktop of every Space, under all apps. With "Hide desktop icons" on it
   covers Finder's icons and takes the mouse (on every display); off, it sits under them and only the icons
-  take the mouse. ⌃⌥D switches it. "Open at login" adds a
+  take the mouse. ⌃⌥D, or the grid button on the player bar, switches it. "Open at login" adds a
   LaunchAgent (~/Library/LaunchAgents/com.tan.wallplayer.plist). The app is not signed by Apple: the
   first time, right-click Wallplayer.app → Open. Songs you start from Wallplayer in Spotify or Apple
   Music show in the player (macOS asks once whether Wallplayer may control them). The search shortcut is ⇧⌘Space, because
@@ -316,7 +321,7 @@ What differs from Windows:
   macOS does not let apps hear the system sound without the Screen Recording permission.
 - TikTok (Following, Friends, profiles, loading ahead) works the same; on Linux and macOS the hidden
   TikTok pages also load their pictures (Windows skips them to save the connection).
-- Not on Linux / macOS: "High priority" (a Windows feature).
+- Not on Linux / macOS: "High priority" and "Chosen icons" (Windows features).
 
 KNOWN LIMITS
 - Some YouTube videos cannot be embedded; Wallplayer tries another one.

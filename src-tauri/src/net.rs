@@ -2061,6 +2061,19 @@ pub async fn ytm_save_playlist(playlist_id: &str) -> Result<(), String> {
     }
 }
 
+/// Like / un-like a song (by videoId) on the signed-in YouTube Music account.
+pub async fn ytm_rate_song(video_id: &str, like: bool) -> Result<(), String> {
+    if !yt_signed_in() {
+        return Err("not_signed_in".into());
+    }
+    let path = if like { "like/like" } else { "like/removelike" };
+    let v = ytm_post(path, json!({"context": ytm_ctx(), "target": {"videoId": video_id}})).await?;
+    match ytm_error(&v) {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
 /// Create a private playlist in the user's YouTube Music library from video ids; returns its playlistId.
 pub async fn ytm_create_playlist(title: &str, video_ids: &[String]) -> Result<String, String> {
     if !yt_signed_in() {

@@ -21,6 +21,9 @@ static CAPTURE: AtomicBool = AtomicBool::new(false);
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const FORWARD: bool = false;
 
+/// (Windows only: the player bar and menus that take the mouse while the icons are shown.)
+pub fn set_zones(_z: Vec<[i32; 4]>) {}
+
 pub fn set_bind(btn: u32, mods: u32) {
     BIND_BTN.store(btn, Ordering::Relaxed);
     BIND_MODS.store(mods, Ordering::Relaxed);

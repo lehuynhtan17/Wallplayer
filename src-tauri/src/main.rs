@@ -74,6 +74,8 @@ struct UiState {
     wallpaper_mode: bool,
     /// desktop icons hidden: the player takes the mouse (shown: only the icons do)
     hide_icons: bool,
+    /// that switch hides only the icons not chosen (Windows)
+    icons_pick: bool,
     autostart: bool,
     /// "Start with Windows" → "High priority" (the sign-in task)
     autostart_high: bool,
@@ -82,12 +84,12 @@ struct UiState {
 
 fn ui_state(app: &AppHandle) -> UiState {
     let st = app.state::<AppState>();
-    let (wallpaper_mode, hide_icons) = {
+    let (wallpaper_mode, hide_icons, icons_pick) = {
         let s = st.settings.lock().unwrap();
-        (s.wallpaper_mode, s.hide_icons)
+        (s.wallpaper_mode, s.hide_icons, s.icons_pick)
     };
     let peek = *st.peek.lock().unwrap();
-    UiState { wallpaper_mode, hide_icons, autostart: settings::autostart_enabled(), autostart_high: boot::high_on(), peek }
+    UiState { wallpaper_mode, hide_icons, icons_pick, autostart: settings::autostart_enabled(), autostart_high: boot::high_on(), peek }
 }
 
 /// Apply the wanted placement (peek > wallpaper > desktop).
@@ -181,6 +183,47 @@ fn set_icons_hidden(app: AppHandle, on: bool) -> UiState {
         set_icons_hidden_inner(&app, on);
     }
     ui_state(&app)
+}
+
+/// The desktop's icons and the ones "Chosen icons" keeps shown.
+#[derive(Serialize)]
+struct DesktopIcons {
+    names: Vec<String>,
+    shown: Vec<String>,
+}
+
+#[tauri::command]
+async fn desktop_icons(app: AppHandle) -> Result<DesktopIcons, String> {
+    let names = tauri::async_runtime::spawn_blocking(desktop::list_icons).await.map_err(|e| e.to_string())?;
+    let shown = app.state::<AppState>().settings.lock().unwrap().icons_shown.clone();
+    Ok(DesktopIcons { shown: shown.unwrap_or_else(|| names.clone()), names })
+}
+
+/// "All icons" / "Chosen icons" (`shown`: the ticked names; None = keep the stored ones). Leaves the
+/// on/off switch as it is.
+#[tauri::command]
+async fn set_icons_pick(app: AppHandle, pick: bool, shown: Option<Vec<String>>) -> Result<UiState, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = app.state::<AppState>();
+        // the first "Chosen icons" starts with every icon ticked (nothing read: stays unchosen = all shown)
+        let never = st.settings.lock().unwrap().icons_shown.is_none();
+        let seed = if pick && shown.is_none() && never { Some(desktop::list_icons()).filter(|n| !n.is_empty()) } else { None };
+        let hide = {
+            let mut s = st.settings.lock().unwrap();
+            s.icons_pick = pick;
+            if let Some(names) = shown.or(seed) {
+                s.icons_shown = Some(names);
+            }
+            settings::save(&app, &s);
+            desktop::set_icons_pick(pick, s.icons_shown.clone());
+            s.hide_icons
+        };
+        desktop::set_icons_hidden(hide);
+        let _ = app.emit("mode-changed", ui_state(&app));
+        ui_state(&app)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 pub(crate) fn end_peek(app: &AppHandle) {
@@ -484,6 +527,19 @@ struct Suggest {
 async fn save_playlist(app: AppHandle, id: String) -> Result<(), String> {
     net::set_yt_auth(accounts::yt_auth(&app));
     net::ytm_save_playlist(&id).await
+}
+
+/// The page's clickable areas (player bar, open menus) for when the desktop icons are shown.
+#[tauri::command]
+fn set_click_zones(zones: Vec<[i32; 4]>) {
+    deskmouse::set_zones(zones);
+}
+
+/// Like / un-like a song on the signed-in YouTube Music account.
+#[tauri::command]
+async fn rate_song(app: AppHandle, id: String, like: bool) -> Result<(), String> {
+    net::set_yt_auth(accounts::yt_auth(&app));
+    net::ytm_rate_song(&id, like).await
 }
 
 /// Save the playing list (YouTube songs) as a new private playlist in the signed-in library.
@@ -1051,6 +1107,8 @@ fn main() {
             get_state,
             set_wallpaper_mode,
             set_icons_hidden,
+            desktop_icons,
+            set_icons_pick,
             get_icons_key,
             set_icons_key,
             set_autostart,
@@ -1106,6 +1164,8 @@ fn main() {
             typing_suggestions,
             browse_artist,
             suggest,
+            rate_song,
+            set_click_zones,
             lyrics,
             lyrics_search,
             lyrics_words,
@@ -1151,6 +1211,7 @@ fn main() {
             let s = settings::load(&handle);
             let hide_on = s.hide_icons;
             desktop::set_target(&s.monitor);
+            desktop::set_icons_pick(s.icons_pick, s.icons_shown.clone());
             *app.state::<AppState>().settings.lock().unwrap() = s;
             github::note_use(&handle);
 
